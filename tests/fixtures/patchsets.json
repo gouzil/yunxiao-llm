@@ -1,0 +1,21 @@
+{
+  "data": {
+    "items": [
+      {
+        "patchSetBizId": "PS_TARGET_7a10",
+        "commitId": "7a10c0ffee",
+        "relatedMergeItemType": "MERGE_TARGET",
+        "createdAt": "2026-05-31T08:40:10+08:00",
+        "version": 1
+      },
+      {
+        "patchSetBizId": "PS_SOURCE_8d91",
+        "commitId": "8d91c7b9e9c24d3f8a1f4c0a62d0f8fd8c0a51a2",
+        "relatedMergeItemType": "MERGE_SOURCE",
+        "createdAt": "2026-05-31T08:45:10+08:00",
+        "version": 2
+      }
+    ]
+  }
+}
+

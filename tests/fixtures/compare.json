@@ -1,0 +1,14 @@
+{
+  "data": {
+    "files": [
+      {
+        "newPath": "src/orders/service.py",
+        "oldPath": "src/orders/service.py",
+        "addLines": 61,
+        "delLines": 12,
+        "diff": "@@ -84,8 +84,16 @@ def submit_order(request):\n     user = current_user()\n-    order = create_order(request)\n-    charge(order)\n+    key = idempotency_key(user.id, request.client_token)\n+    existing = find_order_by_idempotency_key(key)\n+    if existing is not None:\n+        return existing\n+\n+    order = create_order(request, idempotency_key=key)\n+    charge(order)\n     return order"
+      }
+    ]
+  }
+}
+

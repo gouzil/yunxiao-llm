@@ -1,0 +1,21 @@
+{
+  "data": {
+    "title": "fix: prevent duplicate order submission",
+    "webUrl": "https://codeup.example.com/platform/order-service/merge_request/128",
+    "status": "UNDER_REVIEW",
+    "sourceBranch": "fix/order-dedup",
+    "targetBranch": "main",
+    "updatedAt": "2026-05-31T09:20:14+08:00",
+    "description": "Fix duplicate order submission.",
+    "author": {"username": "alice", "name": "alice"},
+    "changedFiles": 6,
+    "totalAddLines": 148,
+    "totalDelLines": 37,
+    "conflictCheckStatus": "PASS",
+    "reviewers": [
+      {"username": "bob", "reviewOpinionStatus": "PASS", "reviewTime": "2026-05-31T09:12:03+08:00"},
+      {"username": "carol"}
+    ]
+  }
+}
+

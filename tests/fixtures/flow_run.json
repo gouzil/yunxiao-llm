@@ -1,0 +1,9 @@
+{
+  "data": {
+    "pipelineId": "42",
+    "pipelineRunId": "10086",
+    "status": "SUCCESS",
+    "webUrl": "https://flow.example.com/pipelines/42/runs/10086"
+  }
+}
+

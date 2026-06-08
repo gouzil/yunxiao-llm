@@ -1,0 +1,25 @@
+{
+  "data": {
+    "comments": [
+      {
+        "commentBizId": "CRMC_9f4a21",
+        "commentType": "GLOBAL_COMMENT",
+        "state": "OPENED",
+        "resolved": false,
+        "content": "Idempotency key TTL should match the payment callback window.",
+        "commentTime": "2026-05-31T09:02:44+08:00",
+        "author": {"username": "bob"},
+        "children": [
+          {
+            "commentBizId": "CRMC_a8317c",
+            "commentType": "GLOBAL_COMMENT",
+            "content": "Updated to share the payment callback window config.",
+            "commentTime": "2026-05-31T09:18:10+08:00",
+            "author": {"username": "alice"}
+          }
+        ]
+      }
+    ]
+  }
+}
+

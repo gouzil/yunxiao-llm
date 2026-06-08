@@ -1,0 +1,24 @@
+{
+  "data": {
+    "files": [
+      {
+        "newPath": "src/orders/service.py",
+        "oldPath": "src/orders/service.py",
+        "addLines": 61,
+        "delLines": 12
+      },
+      {
+        "newPath": "src/orders/idempotency.py",
+        "newFile": true,
+        "addLines": 42,
+        "delLines": 0
+      },
+      {
+        "newPath": "tests/test_order_submit.py",
+        "addLines": 45,
+        "delLines": 9
+      }
+    ]
+  }
+}
+

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Yunxiao Conversation"
+  short_description: "Read and reply to Yunxiao MR conversations"
+  default_prompt: "Use $yunxiao-conversation to read a Yunxiao Codeup merge request and prepare an evidence-backed reply."
