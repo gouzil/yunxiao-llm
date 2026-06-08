@@ -126,7 +126,7 @@ class MrComment(YxBaseModel):
     to_patchset_biz_id: str | None = None
     patchset_biz_id: str | None = None
     outdated: bool | None = None
-    children: list["MrComment"] = Field(default_factory=list)
+    children: list[MrComment] = Field(default_factory=list)
 
 
 class PatchSet(YxBaseModel):

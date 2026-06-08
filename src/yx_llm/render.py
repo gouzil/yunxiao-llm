@@ -222,7 +222,8 @@ def render_diff_start(output: MrDiffStartOutput) -> str:
     lines.extend(f"- `{command}`" for command in output.commands.focus_file)
     if not output.commands.comment_inline:
         lines.append(
-            "- Inline comments require a single verified line and patchset identifiers from diff-start."
+            "- Inline comments require a single verified line and patchset identifiers "
+            "from diff-start."
         )
     return "\n".join(lines)
 
@@ -266,12 +267,16 @@ def render_comment_output(output: MrCommentOutput | MrReviewCommentOutput) -> st
             f"resolved: {_bool(comment.resolved)}",
             "",
             "Next:",
-            f"- view comment: `yx-llm mr comments {output.ref.local_id} --repo {output.ref.repo.display} --comment {comment.comment_biz_id}`",
+            "- view comment: `yx-llm mr comments "
+            f"{output.ref.local_id} --repo {output.ref.repo.display} "
+            f"--comment {comment.comment_biz_id}`",
         ]
     )
     if output.action == "create_inline_comment":
         lines.append(
-            f"- reply: `yx-llm mr comment {output.ref.local_id} --repo {output.ref.repo.display} --reply-to {comment.comment_biz_id} --body '<reply_body>'`"
+            "- reply: `yx-llm mr comment "
+            f"{output.ref.local_id} --repo {output.ref.repo.display} "
+            f"--reply-to {comment.comment_biz_id} --body '<reply_body>'`"
         )
     return "\n".join(lines)
 
@@ -286,7 +291,9 @@ def render_review_output(output: MrReviewOutput) -> str:
             f"result: {_bool(output.result)}",
             "",
             "Next:",
-            f"- refresh: `yx-llm mr view {output.ref.local_id} --repo {output.ref.repo.display} --show meta,timeline,checks`",
+            "- refresh: `yx-llm mr view "
+            f"{output.ref.local_id} --repo {output.ref.repo.display} "
+            "--show meta,timeline,checks`",
         ]
     )
 
@@ -305,7 +312,9 @@ def _frontmatter(values: dict[str, object | None]) -> list[str]:
     for key, value in values.items():
         if value is None:
             continue
-        rendered = f'"{value}"' if isinstance(value, str) and ":" in value and key == "title" else value
+        rendered = (
+            f'"{value}"' if isinstance(value, str) and ":" in value and key == "title" else value
+        )
         lines.append(f"{key}: {rendered}")
     lines.append("---")
     return lines
@@ -346,7 +355,9 @@ def _render_checks(items: list[CheckItem], *, include_sha: bool = False) -> list
         if item.target_url:
             lines.append(f"   details: {item.target_url}")
         if item.flow:
-            lines.append(f"   flow: {item.flow.pipeline_id}/{item.flow.pipeline_run_id} {item.flow.status}")
+            lines.append(
+                f"   flow: {item.flow.pipeline_id}/{item.flow.pipeline_run_id} {item.flow.status}"
+            )
     return lines
 
 
@@ -366,7 +377,8 @@ def _render_comment(comment: MrComment) -> list[str]:
         lines.append("Replies:")
         for index, child in enumerate(comment.children, start=1):
             lines.append(
-                f"{index}. {child.comment_biz_id} by {_author(child.author)} at {child.comment_time or '(unknown)'}"
+                f"{index}. {child.comment_biz_id} by {_author(child.author)} "
+                f"at {child.comment_time or '(unknown)'}"
             )
             lines.append(f"   {child.content}")
     return lines
@@ -394,4 +406,3 @@ def _bool(value: bool | None) -> str:
     if value is None:
         return "(unknown)"
     return "true" if value else "false"
-

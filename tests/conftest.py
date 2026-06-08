@@ -13,4 +13,3 @@ def fixture_json():
         return json.loads(path.read_text())
 
     return load
-

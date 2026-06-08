@@ -16,6 +16,16 @@ pip install -e .
 yx-llm
 ```
 
+## 本地检查
+
+项目使用 `prek` 运行常见提交前检查和 Ruff：
+
+```bash
+uv sync --extra test --extra dev
+uv run prek run --all-files
+uv run pytest -q
+```
+
 ## 配置
 
 访问 token 只从 `YUNXIAO_TOKEN` 环境变量读取，不写入本地配置文件。

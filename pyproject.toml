@@ -18,6 +18,9 @@ dependencies = [
 test = [
   "pytest>=8.2",
 ]
+dev = [
+  "prek>=0.3.5",
+]
 
 [project.scripts]
 yx-llm = "yx_llm.cli:main"
@@ -30,3 +33,15 @@ pythonpath = ["src"]
 line-length = 100
 target-version = "py312"
 
+[tool.ruff.lint]
+select = [
+  "E",
+  "F",
+  "I",
+  "UP",
+  "B",
+  "SIM",
+  "RET",
+  "PT",
+  "RUF",
+]

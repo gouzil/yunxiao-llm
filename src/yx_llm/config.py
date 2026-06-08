@@ -10,7 +10,11 @@ from .models import YunxiaoConfig, YunxiaoSettings
 
 
 def load_local_config(path: Path | None = None) -> dict[str, str]:
-    candidates = [path] if path else [Path.cwd() / ".yx-llm.toml", Path.home() / ".config/yx-llm/config.toml"]
+    candidates = (
+        [path]
+        if path
+        else [Path.cwd() / ".yx-llm.toml", Path.home() / ".config/yx-llm/config.toml"]
+    )
     for candidate in candidates:
         if candidate and candidate.exists():
             with candidate.open("rb") as fh:
@@ -28,7 +32,9 @@ def load_settings(
     source = env or os.environ
     local = load_local_config(config_path)
     endpoint = source.get("YUNXIAO_ENDPOINT") or local.get("endpoint")
-    organization_id = source.get("YUNXIAO_ORG_ID") or local.get("organization_id") or local.get("org_id")
+    organization_id = (
+        source.get("YUNXIAO_ORG_ID") or local.get("organization_id") or local.get("org_id")
+    )
     default_repo = source.get("YUNXIAO_DEFAULT_REPO") or local.get("default_repo")
     token = source.get("YUNXIAO_TOKEN")
     return YunxiaoSettings(
@@ -67,4 +73,3 @@ def redact_secret(value: str | None) -> str:
     if len(value) <= 8:
         return "<redacted>"
     return f"{value[:4]}...{value[-4:]}"
-
