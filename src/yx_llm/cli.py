@@ -289,7 +289,9 @@ def review(
     repo: Annotated[str | None, typer.Option("--repo")] = None,
     body: Annotated[str | None, typer.Option("--body")] = None,
     body_file: Annotated[str | None, typer.Option("--body-file")] = None,
-    submit_draft_comment: Annotated[list[str] | None, typer.Option("--submit-draft-comment")] = None,
+    submit_draft_comment: Annotated[
+        list[str] | None, typer.Option("--submit-draft-comment")
+    ] = None,
 ) -> None:
     service = None
     command = "yx-llm mr review"

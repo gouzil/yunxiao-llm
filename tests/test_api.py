@@ -20,7 +20,9 @@ def test_api_client_serializes_aliases_and_auth_header() -> None:
         seen["body"] = json.loads(request.content)
         return httpx.Response(200, json={"data": {"ok": True}})
 
-    client = YunxiaoApiClient(_config(), client=httpx.Client(transport=httpx.MockTransport(handler)))
+    client = YunxiaoApiClient(
+        _config(), client=httpx.Client(transport=httpx.MockTransport(handler))
+    )
     result = client.list_merge_request_comments(
         ListMergeRequestCommentsRequest(
             repository_id="platform%2Forder-service",
@@ -46,7 +48,9 @@ def test_api_client_classifies_permission_error() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(403, json={"message": "forbidden"})
 
-    client = YunxiaoApiClient(_config(), client=httpx.Client(transport=httpx.MockTransport(handler)))
+    client = YunxiaoApiClient(
+        _config(), client=httpx.Client(transport=httpx.MockTransport(handler))
+    )
 
     with pytest.raises(YxLlmError) as exc:
         client.list_merge_request_comments(
@@ -60,7 +64,9 @@ def test_api_client_rejects_redirects() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(302, headers={"location": "https://account-devops.example.com/login"})
 
-    client = YunxiaoApiClient(_config(), client=httpx.Client(transport=httpx.MockTransport(handler)))
+    client = YunxiaoApiClient(
+        _config(), client=httpx.Client(transport=httpx.MockTransport(handler))
+    )
 
     with pytest.raises(YxLlmError) as exc:
         client.list_merge_request_comments(

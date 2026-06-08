@@ -3,15 +3,14 @@ from __future__ import annotations
 from typer.testing import CliRunner
 
 from yx_llm import cli
-from yx_llm.config import load_settings, require_config
+from yx_llm.config import load_settings
 from yx_llm.models import (
     MrComment,
     MrCommentOutput,
     MrReviewOutput,
-    NormalizedRepo,
     NormalizedMrRef,
+    NormalizedRepo,
 )
-
 
 runner = CliRunner()
 
@@ -113,4 +112,3 @@ class FakeService:
     def review(self, *args, **kwargs):
         self.wrote = True
         return MrReviewOutput(ref=self.ref, review_opinion=kwargs["opinion"], result=True)
-

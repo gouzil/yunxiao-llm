@@ -32,7 +32,9 @@ def test_diff_start_marks_single_commentable_line(fixture_json) -> None:
 
 
 def test_checks_without_commit_status_still_renders(fixture_json) -> None:
-    service = YunxiaoService(_config(), client=FakeClient(fixture_json, statuses="empty_statuses.json"))
+    service = YunxiaoService(
+        _config(), client=FakeClient(fixture_json, statuses="empty_statuses.json")
+    )
 
     output = service.checks("128", repo="platform/order-service")
     text = render_checks(output)

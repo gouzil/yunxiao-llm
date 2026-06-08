@@ -97,24 +97,32 @@ def normalize_overview(raw: Any, ref: NormalizedMrRef) -> MrOverview:
         data = {}
     reviewers = [
         reviewer
-        for reviewer in (normalize_reviewer(item) for item in _as_list(pick(data, "reviewers", "reviewerList")))
+        for reviewer in (
+            normalize_reviewer(item) for item in _as_list(pick(data, "reviewers", "reviewerList"))
+        )
         if reviewer is not None
     ]
     author = normalize_user(pick(data, "author", "createdBy", "creator", "submitter"))
     return MrOverview(
         ref=ref,
-        title=_to_str(pick(data, "title", "name", default=f"MR !{ref.local_id}")) or f"MR !{ref.local_id}",
+        title=_to_str(pick(data, "title", "name", default=f"MR !{ref.local_id}"))
+        or f"MR !{ref.local_id}",
         web_url=_to_str(pick(data, "webUrl", "url", "detailUrl")),
         author=author,
-        status=_to_str(pick(data, "status", "state", "mergeStatus", default="UNKNOWN")) or "UNKNOWN",
+        status=_to_str(pick(data, "status", "state", "mergeStatus", default="UNKNOWN"))
+        or "UNKNOWN",
         source_branch=_to_str(pick(data, "sourceBranch", "source_branch", "sourceRef")),
         target_branch=_to_str(pick(data, "targetBranch", "target_branch", "targetRef")),
         created_at=_to_str(pick(data, "createdAt", "createTime", "created_at")),
         updated_at=_to_str(pick(data, "updatedAt", "updateTime", "updated_at")),
         description=_to_str(pick(data, "description", "desc", default="")) or "",
         total_comments=_to_int(pick(data, "totalComments", "commentCount"), none=True),
-        unresolved_comments=_to_int(pick(data, "unresolvedComments", "unResolvedCommentCount"), none=True),
-        changed_files=_to_int(pick(data, "changedFiles", "changeFileCount", "fileCount"), none=True),
+        unresolved_comments=_to_int(
+            pick(data, "unresolvedComments", "unResolvedCommentCount"), none=True
+        ),
+        changed_files=_to_int(
+            pick(data, "changedFiles", "changeFileCount", "fileCount"), none=True
+        ),
         total_add_lines=_to_int(pick(data, "totalAddLines", "addLines", "additions"), none=True),
         total_del_lines=_to_int(pick(data, "totalDelLines", "delLines", "deletions"), none=True),
         conflict_check_status=_to_str(pick(data, "conflictCheckStatus", "conflictStatus")),
@@ -126,10 +134,14 @@ def normalize_overview(raw: Any, ref: NormalizedMrRef) -> MrOverview:
 
 def normalize_patchsets(raw: Any) -> list[PatchSet]:
     patchsets: list[PatchSet] = []
-    for index, item in enumerate(extract_items(raw, "patchSets", "patchsets", "items", "list"), start=1):
+    for index, item in enumerate(
+        extract_items(raw, "patchSets", "patchsets", "items", "list"), start=1
+    ):
         if not isinstance(item, dict):
             continue
-        patchset_id = _to_str(pick(item, "patchSetBizId", "patchsetBizId", "patchSetId", "bizId", "id"))
+        patchset_id = _to_str(
+            pick(item, "patchSetBizId", "patchsetBizId", "patchSetId", "bizId", "id")
+        )
         if not patchset_id:
             continue
         patchsets.append(
@@ -141,7 +153,9 @@ def normalize_patchsets(raw: Any) -> list[PatchSet]:
                 ),
                 created_at=_to_str(pick(item, "createdAt", "createTime", "created_at")),
                 updated_at=_to_str(pick(item, "updatedAt", "updateTime", "updated_at")),
-                version=_to_int(pick(item, "version", "patchSetNo", "patchsetNo", default=index), none=True),
+                version=_to_int(
+                    pick(item, "version", "patchSetNo", "patchsetNo", default=index), none=True
+                ),
             )
         )
     return patchsets
@@ -225,7 +239,9 @@ def normalize_check_items(raw: Any, *, sha: str) -> list[CheckItem]:
     for item in extract_items(raw, "statuses", "items", "list"):
         if not isinstance(item, dict):
             continue
-        context = _to_str(pick(item, "context", "name", "pipelineName", default="status")) or "status"
+        context = (
+            _to_str(pick(item, "context", "name", "pipelineName", default="status")) or "status"
+        )
         state = _to_str(pick(item, "state", "status", "result", default="UNKNOWN")) or "UNKNOWN"
         statuses.append(
             CheckItem(
@@ -323,7 +339,9 @@ def build_timeline(
             )
         )
     events.sort(key=lambda event: event.timestamp or "")
-    return [event.model_copy(update={"index": index}) for index, event in enumerate(events, start=1)]
+    return [
+        event.model_copy(update={"index": index}) for index, event in enumerate(events, start=1)
+    ]
 
 
 def first_added_line(diff: str | None) -> int | None:
@@ -360,7 +378,8 @@ def _normalize_comment(item: Any) -> MrComment:
         state = None
     children = [_normalize_comment(child) for child in _as_list(pick(item, "children", "replies"))]
     return MrComment(
-        comment_biz_id=_to_str(pick(item, "commentBizId", "id", "bizId", default="unknown")) or "unknown",
+        comment_biz_id=_to_str(pick(item, "commentBizId", "id", "bizId", default="unknown"))
+        or "unknown",
         root_comment_biz_id=_to_str(pick(item, "rootCommentBizId", "rootId")),
         parent_comment_biz_id=_to_str(pick(item, "parentCommentBizId", "parentId")),
         comment_type=comment_type,  # type: ignore[arg-type]
@@ -383,9 +402,7 @@ def _normalize_comment(item: Any) -> MrComment:
 def _normalize_changed_file(item: Any) -> ChangedFile | None:
     if not isinstance(item, dict):
         return None
-    new_path = _to_str(
-        pick(item, "newPath", "new_path", "newFilePath", "filePath", "path", "name")
-    )
+    new_path = _to_str(pick(item, "newPath", "new_path", "newFilePath", "filePath", "path", "name"))
     old_path = _to_str(pick(item, "oldPath", "old_path", "oldFilePath"))
     if not new_path and not old_path:
         return None

@@ -76,7 +76,9 @@ class YunxiaoApiClient:
                 command="api",
             )
         if response.status_code == 401:
-            raise YxLlmError("Yunxiao authentication failed", category="authentication", command="api")
+            raise YxLlmError(
+                "Yunxiao authentication failed", category="authentication", command="api"
+            )
         if response.status_code == 403:
             raise YxLlmError("Yunxiao permission denied", category="permission", command="api")
         if 300 <= response.status_code < 400:
@@ -98,7 +100,9 @@ class YunxiaoApiClient:
         try:
             payload = response.json()
         except ValueError as exc:
-            raise YxLlmError(f"Yunxiao API returned invalid JSON: {exc}", category="api", command="api")
+            raise YxLlmError(
+                f"Yunxiao API returned invalid JSON: {exc}", category="api", command="api"
+            ) from exc
         return unwrap_data(payload)
 
     def get_change_request(self, req: GetChangeRequestRequest) -> Any:
@@ -115,7 +119,9 @@ class YunxiaoApiClient:
         return self._request("POST", path, json=body)
 
     def get_change_request_tree(self, req: GetChangeRequestTreeRequest) -> Any:
-        path = f"{self.codeup_base(req.repository_id)}/changeRequests/{req.local_id}/diffs/changeTree"
+        path = (
+            f"{self.codeup_base(req.repository_id)}/changeRequests/{req.local_id}/diffs/changeTree"
+        )
         params = dump_request(req, exclude={"repository_id", "local_id"})
         return self._request("GET", path, params=params)
 

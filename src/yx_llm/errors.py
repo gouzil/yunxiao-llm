@@ -51,4 +51,3 @@ class MissingConfigError(YxLlmError):
             command=command,
             next_commands=[f"export {key}='<value>'" for key in missing] + ["yx-llm doctor"],
         )
-

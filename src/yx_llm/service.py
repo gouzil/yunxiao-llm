@@ -157,10 +157,12 @@ class YunxiaoService:
                 total_del_lines=sum(file.del_lines for file in files),
                 shown=shown_files,
                 expand_commands=[
-                    f"yx-llm mr files {ref.local_id} --repo {ref.repo.display} --page 1 --page-size 20",
+                    f"yx-llm mr files {ref.local_id} --repo {ref.repo.display} "
+                    "--page 1 --page-size 20",
                     *(
                         [
-                            f"yx-llm mr diff-start {ref.local_id} --repo {ref.repo.display} --path {shown_files[0].new_path}"
+                            f"yx-llm mr diff-start {ref.local_id} "
+                            f"--repo {ref.repo.display} --path {shown_files[0].new_path}"
                         ]
                         if shown_files
                         else []
@@ -206,7 +208,8 @@ class YunxiaoService:
             comment_filter=comment,
             fetched_at=now_iso(),
             actions=[
-                f"yx-llm mr comment {ref.local_id} --repo {ref.repo.display} --reply-to <commentBizId> --body '<reply_body>'"
+                f"yx-llm mr comment {ref.local_id} --repo {ref.repo.display} "
+                "--reply-to <commentBizId> --body '<reply_body>'"
             ],
         )
 
@@ -221,7 +224,7 @@ class YunxiaoService:
         to_patchset: str | None = None,
     ) -> MrFilesOutput:
         ref = resolve_mr_ref(subject, repo=repo, config=self.config, command="yx-llm mr files")
-        patchsets, base_patchset, head_patchset = self._patchset_context(ref)
+        _, base_patchset, head_patchset = self._patchset_context(ref)
         from_id = from_patchset or (base_patchset.patchset_biz_id if base_patchset else None)
         to_id = to_patchset or (head_patchset.patchset_biz_id if head_patchset else None)
         files = self._changed_files_by_ids(ref, from_id, to_id)
@@ -231,11 +234,13 @@ class YunxiaoService:
         next_command = None
         if page > 1:
             previous_command = (
-                f"yx-llm mr files {ref.local_id} --repo {ref.repo.display} --page {page - 1} --page-size {page_size}"
+                f"yx-llm mr files {ref.local_id} --repo {ref.repo.display} "
+                f"--page {page - 1} --page-size {page_size}"
             )
         if start + page_size < len(files):
             next_command = (
-                f"yx-llm mr files {ref.local_id} --repo {ref.repo.display} --page {page + 1} --page-size {page_size}"
+                f"yx-llm mr files {ref.local_id} --repo {ref.repo.display} "
+                f"--page {page + 1} --page-size {page_size}"
             )
         return MrFilesOutput(
             ref=ref,
@@ -264,7 +269,7 @@ class YunxiaoService:
     ) -> MrDiffStartOutput:
         del hunks, context_lines
         ref = resolve_mr_ref(subject, repo=repo, config=self.config, command="yx-llm mr diff-start")
-        patchsets, base_patchset, head_patchset = self._patchset_context(ref)
+        _, base_patchset, head_patchset = self._patchset_context(ref)
         from_id = from_patchset or (base_patchset.patchset_biz_id if base_patchset else None)
         to_id = to_patchset or (head_patchset.patchset_biz_id if head_patchset else None)
         if not from_id or not to_id:
@@ -300,13 +305,15 @@ class YunxiaoService:
             path=path,
             commands=DiffStartCommands(
                 focus_file=[
-                    f"yx-llm mr diff-start {ref.local_id} --repo {ref.repo.display} --path {file.new_path}"
+                    f"yx-llm mr diff-start {ref.local_id} --repo {ref.repo.display} "
+                    f"--path {file.new_path}"
                     for file in diff_files
                 ],
                 comment_inline=[
                     "yx-llm mr review-comment "
                     f"{ref.local_id} --repo {ref.repo.display} --path {file.commentable.file_path} "
-                    f"--line {file.commentable.line_number} --patchset {file.commentable.patchset_biz_id} "
+                    f"--line {file.commentable.line_number} "
+                    f"--patchset {file.commentable.patchset_biz_id} "
                     f"--from-patchset {file.commentable.from_patchset_biz_id} "
                     f"--to-patchset {file.commentable.to_patchset_biz_id} --body '<comment_body>'"
                     for file in diff_files
@@ -337,7 +344,8 @@ class YunxiaoService:
         ]
         if not checks and head_patchset and head_patchset.commit_id:
             notes.append(
-                "This does not mean the pipeline did not run. It only means Codeup has no status records for this commit."
+                "This does not mean the pipeline did not run. It only means Codeup has "
+                "no status records for this commit."
             )
         return MrChecksOutput(
             ref=ref,
@@ -358,7 +366,9 @@ class YunxiaoService:
         resolved: bool | None = None,
     ) -> MrCommentOutput:
         if not body.strip():
-            raise YxLlmError("comment body cannot be empty", category="validation", command="yx-llm mr comment")
+            raise YxLlmError(
+                "comment body cannot be empty", category="validation", command="yx-llm mr comment"
+            )
         ref = resolve_mr_ref(subject, repo=repo, config=self.config, command="yx-llm mr comment")
         raw = self.client.create_change_request_comment(
             CreateChangeRequestCommentRequest(
@@ -408,7 +418,9 @@ class YunxiaoService:
                 category="validation",
                 command="yx-llm mr review-comment",
             )
-        ref = resolve_mr_ref(subject, repo=repo, config=self.config, command="yx-llm mr review-comment")
+        ref = resolve_mr_ref(
+            subject, repo=repo, config=self.config, command="yx-llm mr review-comment"
+        )
         raw = self.client.create_change_request_comment(
             CreateChangeRequestCommentRequest(
                 repository_id=ref.repo.repository_id,
@@ -446,7 +458,11 @@ class YunxiaoService:
                 submit_draft_comment_ids=submit_draft_comment_ids or [],
             )
         )
-        result = bool(raw.get("result", raw.get("success", True))) if isinstance(raw, dict) else bool(raw)
+        result = (
+            bool(raw.get("result", raw.get("success", True)))
+            if isinstance(raw, dict)
+            else bool(raw)
+        )
         return MrReviewOutput(ref=ref, review_opinion=opinion, result=result)
 
     def _patchset_context(self, ref):
@@ -529,10 +545,13 @@ class YunxiaoService:
 
     def _actions(self, ref) -> list[str]:
         return [
-            f"Comment: `yx-llm mr comment {ref.local_id} --repo {ref.repo.display} --body '<comment_body>'`",
+            f"Comment: `yx-llm mr comment {ref.local_id} --repo {ref.repo.display} "
+            "--body '<comment_body>'`",
             f"Start review: `yx-llm mr diff-start {ref.local_id} --repo {ref.repo.display}`",
-            f"Approve: `yx-llm mr review {ref.local_id} --repo {ref.repo.display} --opinion PASS --body '<review_summary>'`",
-            f"Request changes: `yx-llm mr review {ref.local_id} --repo {ref.repo.display} --opinion NOT_PASS --body '<review_summary>'`",
+            f"Approve: `yx-llm mr review {ref.local_id} --repo {ref.repo.display} "
+            "--opinion PASS --body '<review_summary>'`",
+            f"Request changes: `yx-llm mr review {ref.local_id} --repo {ref.repo.display} "
+            "--opinion NOT_PASS --body '<review_summary>'`",
         ]
 
 
@@ -546,4 +565,3 @@ def _flow_enrichment(checks: list[CheckItem], pipeline_id: str | None, run_id: s
     if any(check.flow is not None for check in checks):
         return "target_url"
     return "none"
-
