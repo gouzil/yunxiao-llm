@@ -2,50 +2,42 @@ from __future__ import annotations
 
 import pytest
 
-from yx_llm.config import load_settings, require_config
-from yx_llm.errors import MissingConfigError, YxLlmError
+from yx_llm.errors import YxLlmError
 from yx_llm.selectors import parse_repo_selector, resolve_mr_ref
 
 
-def test_config_uses_only_yunxiao_token_for_secret() -> None:
-    settings = load_settings(
-        env={
-            "YUNXIAO_TOKEN": "secret-token",
-            "YUNXIAO_ORG_ID": "org-1",
-            "YUNXIAO_ENDPOINT": "https://devops.example.com/",
-            "YUNXIAO_DEFAULT_REPO": "platform/order-service",
-        }
-    )
-    config = require_config(settings, command="yx-llm doctor")
-
-    assert config.token == "secret-token"
-    assert config.endpoint == "https://devops.example.com"
-    assert config.default_repo == "platform/order-service"
-
-
-def test_missing_config_reports_keys() -> None:
-    settings = load_settings(env={})
-
-    with pytest.raises(MissingConfigError) as exc:
-        require_config(settings, command="yx-llm doctor")
-
-    assert exc.value.missing == ["YUNXIAO_TOKEN", "YUNXIAO_ORG_ID", "YUNXIAO_ENDPOINT"]
-
-
-def test_parse_project_repo_path() -> None:
+def test_parse_organization_project_repo_path() -> None:
     parsed = parse_repo_selector("company/platform/order-service")
 
+    assert parsed.organization_id == "company"
     assert parsed.repo.display == "company/platform/order-service"
-    assert parsed.repo.repository_id == "company%2Fplatform%2Forder-service"
+    assert parsed.repo.repository_id == "platform%2Forder-service"
     assert parsed.repo.source == "path"
 
 
-def test_parse_repository_id() -> None:
-    parsed = parse_repo_selector("2813489")
+def test_parse_organization_repository_id() -> None:
+    parsed = parse_repo_selector("org-1/2813489")
 
-    assert parsed.repo.display == "2813489"
+    assert parsed.organization_id == "org-1"
+    assert parsed.repo.display == "org-1/2813489"
     assert parsed.repo.repository_id == "2813489"
-    assert parsed.repo.source == "id"
+    assert parsed.repo.source == "path"
+
+
+def test_parse_bare_repository_id_is_rejected() -> None:
+    with pytest.raises(YxLlmError) as exc:
+        parse_repo_selector("2813489")
+
+    assert exc.value.category == "selector"
+    assert "<organization>/<repository-id-or-full-path>" in exc.value.message
+
+
+@pytest.mark.parametrize("selector", ["org-1/", "/repository", "//"])
+def test_parse_repository_address_requires_both_parts(selector: str) -> None:
+    with pytest.raises(YxLlmError) as exc:
+        parse_repo_selector(selector)
+
+    assert exc.value.category == "selector"
 
 
 def test_parse_codeup_mr_url() -> None:
@@ -53,25 +45,42 @@ def test_parse_codeup_mr_url() -> None:
         "https://codeup.example.com/company/platform/order-service/merge_request/128"
     )
 
+    assert parsed.organization_id == "company"
     assert parsed.repo.display == "company/platform/order-service"
-    assert parsed.repo.repository_id == "company%2Fplatform%2Forder-service"
+    assert parsed.repo.repository_id == "platform%2Forder-service"
     assert parsed.local_id == 128
 
 
-def test_resolve_local_id_requires_repo(sample_config) -> None:
+def test_resolve_local_id_requires_explicit_repo() -> None:
     with pytest.raises(YxLlmError) as exc:
-        resolve_mr_ref("128", repo=None, config=sample_config, command="yx-llm mr view")
+        resolve_mr_ref("128", repo=None, command="yx-llm mr view")
 
     assert exc.value.category == "selector"
+    assert exc.value.next_commands == [
+        "yx-llm mr view 128 --repo <organization>/<repository-id-or-full-path>"
+    ]
 
 
-@pytest.fixture
-def sample_config():
-    settings = load_settings(
-        env={
-            "YUNXIAO_TOKEN": "secret-token",
-            "YUNXIAO_ORG_ID": "org-1",
-            "YUNXIAO_ENDPOINT": "https://devops.example.com",
-        }
+def test_resolve_local_id_preserves_full_repository_address() -> None:
+    ref = resolve_mr_ref(
+        "128",
+        repo="company/platform/order-service",
+        command="yx-llm mr view",
     )
-    return require_config(settings, command="test")
+
+    assert ref.organization_id == "company"
+    assert ref.repo.display == "company/platform/order-service"
+    assert ref.repo.repository_id == "platform%2Forder-service"
+    assert "endpoint" not in ref.model_dump()
+
+
+def test_resolve_codeup_mr_url_preserves_full_repository_address() -> None:
+    ref = resolve_mr_ref(
+        "https://codeup.example.com/company/platform/order-service/merge_request/128",
+        repo=None,
+        command="yx-llm mr view",
+    )
+
+    assert ref.organization_id == "company"
+    assert ref.repo.display == "company/platform/order-service"
+    assert ref.local_id == 128

@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import Literal
 
 from .api import YunxiaoApiClient
+from .config import run_yunxiao
 from .errors import YxLlmError
 from .models import (
     CheckItem,
@@ -32,7 +33,6 @@ from .models import (
     MrViewOutput,
     MrViewTimeline,
     ReviewChangeRequestRequest,
-    YunxiaoConfig,
 )
 from .normalization import (
     build_timeline,
@@ -51,9 +51,13 @@ from .selectors import parse_repo_selector, resolve_mr_ref
 
 
 class YunxiaoService:
-    def __init__(self, config: YunxiaoConfig, client: YunxiaoApiClient | None = None) -> None:
-        self.config = config
-        self.client = client or YunxiaoApiClient(config)
+    def __init__(
+        self,
+        client: YunxiaoApiClient | None = None,
+        *,
+        command: str = "api",
+    ) -> None:
+        self.client = client or YunxiaoApiClient(command=command)
 
     def close(self) -> None:
         close = getattr(self.client, "close", None)
@@ -61,9 +65,20 @@ class YunxiaoService:
             close()
 
     def doctor(self, *, repo: str | None = None, mr: int | None = None) -> DoctorOutput:
+        login = run_yunxiao(
+            ["auth", "status", "--json", "active"],
+            command="yx-llm doctor",
+        )
+        if not isinstance(login, dict) or login.get("active") is not True:
+            raise YxLlmError(
+                "yunxiao CLI has no active login",
+                category="authentication",
+                command="yx-llm doctor",
+                next_commands=["yunxiao auth login"],
+            )
         probes = [
-            DoctorProbe(name="config", ok=True, detail="required configuration present"),
-            DoctorProbe(name="auth header", ok=bool(self.config.token), detail="token redacted"),
+            DoctorProbe(name="yunxiao CLI", ok=True, detail="available"),
+            DoctorProbe(name="active login", ok=True, detail="authenticated"),
         ]
         if repo:
             try:
@@ -78,6 +93,7 @@ class YunxiaoService:
                 if mr is not None:
                     self.client.get_change_request(
                         GetChangeRequestRequest(
+                            organization_id=parsed.organization_id,
                             repository_id=parsed.repo.repository_id,
                             local_id=mr,
                         )
@@ -92,13 +108,7 @@ class YunxiaoService:
             except YxLlmError as exc:
                 probes.append(DoctorProbe(name="remote probe", ok=False, detail=exc.message))
         status = "ok" if all(probe.ok for probe in probes) else "unhealthy"
-        return DoctorOutput(
-            endpoint=self.config.endpoint,
-            organization_id=self.config.organization_id,
-            default_repo=self.config.default_repo,
-            probes=probes,
-            status=status,  # type: ignore[arg-type]
-        )
+        return DoctorOutput(probes=probes, status=status)  # type: ignore[arg-type]
 
     def view(
         self,
@@ -109,10 +119,14 @@ class YunxiaoService:
         flow_pipeline_id: str | None = None,
         flow_run_id: str | None = None,
     ) -> MrViewOutput:
-        ref = resolve_mr_ref(subject, repo=repo, config=self.config, command="yx-llm mr view")
+        ref = resolve_mr_ref(subject, repo=repo, command="yx-llm mr view")
         overview = normalize_overview(
             self.client.get_change_request(
-                GetChangeRequestRequest(repository_id=ref.repo.repository_id, local_id=ref.local_id)
+                GetChangeRequestRequest(
+                    organization_id=ref.organization_id,
+                    repository_id=ref.repo.repository_id,
+                    local_id=ref.local_id,
+                )
             ),
             ref,
         )
@@ -120,6 +134,7 @@ class YunxiaoService:
         comments = normalize_comments(
             self.client.list_merge_request_comments(
                 ListMergeRequestCommentsRequest(
+                    organization_id=ref.organization_id,
                     repository_id=ref.repo.repository_id,
                     local_id=ref.local_id,
                 )
@@ -188,10 +203,11 @@ class YunxiaoService:
         state: Literal["OPENED", "DRAFT"] | None = None,
         path: str | None = None,
     ) -> MrCommentsOutput:
-        ref = resolve_mr_ref(subject, repo=repo, config=self.config, command="yx-llm mr comments")
+        ref = resolve_mr_ref(subject, repo=repo, command="yx-llm mr comments")
         comments = normalize_comments(
             self.client.list_merge_request_comments(
                 ListMergeRequestCommentsRequest(
+                    organization_id=ref.organization_id,
                     repository_id=ref.repo.repository_id,
                     local_id=ref.local_id,
                     comment_biz_id_list=[comment] if comment else [],
@@ -223,7 +239,7 @@ class YunxiaoService:
         from_patchset: str | None = None,
         to_patchset: str | None = None,
     ) -> MrFilesOutput:
-        ref = resolve_mr_ref(subject, repo=repo, config=self.config, command="yx-llm mr files")
+        ref = resolve_mr_ref(subject, repo=repo, command="yx-llm mr files")
         _, base_patchset, head_patchset = self._patchset_context(ref)
         from_id = from_patchset or (base_patchset.patchset_biz_id if base_patchset else None)
         to_id = to_patchset or (head_patchset.patchset_biz_id if head_patchset else None)
@@ -268,7 +284,7 @@ class YunxiaoService:
         to_patchset: str | None = None,
     ) -> MrDiffStartOutput:
         del hunks, context_lines
-        ref = resolve_mr_ref(subject, repo=repo, config=self.config, command="yx-llm mr diff-start")
+        ref = resolve_mr_ref(subject, repo=repo, command="yx-llm mr diff-start")
         _, base_patchset, head_patchset = self._patchset_context(ref)
         from_id = from_patchset or (base_patchset.patchset_biz_id if base_patchset else None)
         to_id = to_patchset or (head_patchset.patchset_biz_id if head_patchset else None)
@@ -282,6 +298,7 @@ class YunxiaoService:
         files = self._changed_files_by_ids(ref, from_id, to_id)
         compare = self.client.get_compare(
             GetCompareRequest(
+                organization_id=ref.organization_id,
                 repository_id=ref.repo.repository_id,
                 from_ref=from_id,
                 to_ref=to_id,
@@ -330,7 +347,7 @@ class YunxiaoService:
         flow_pipeline_id: str | None = None,
         flow_run_id: str | None = None,
     ) -> MrChecksOutput:
-        ref = resolve_mr_ref(subject, repo=repo, config=self.config, command="yx-llm mr checks")
+        ref = resolve_mr_ref(subject, repo=repo, command="yx-llm mr checks")
         _, _, head_patchset = self._patchset_context(ref)
         checks = self._checks_for_head(
             ref,
@@ -369,9 +386,10 @@ class YunxiaoService:
             raise YxLlmError(
                 "comment body cannot be empty", category="validation", command="yx-llm mr comment"
             )
-        ref = resolve_mr_ref(subject, repo=repo, config=self.config, command="yx-llm mr comment")
+        ref = resolve_mr_ref(subject, repo=repo, command="yx-llm mr comment")
         raw = self.client.create_change_request_comment(
             CreateChangeRequestCommentRequest(
+                organization_id=ref.organization_id,
                 repository_id=ref.repo.repository_id,
                 local_id=ref.local_id,
                 comment_type="GLOBAL_COMMENT",
@@ -418,11 +436,10 @@ class YunxiaoService:
                 category="validation",
                 command="yx-llm mr review-comment",
             )
-        ref = resolve_mr_ref(
-            subject, repo=repo, config=self.config, command="yx-llm mr review-comment"
-        )
+        ref = resolve_mr_ref(subject, repo=repo, command="yx-llm mr review-comment")
         raw = self.client.create_change_request_comment(
             CreateChangeRequestCommentRequest(
+                organization_id=ref.organization_id,
                 repository_id=ref.repo.repository_id,
                 local_id=ref.local_id,
                 comment_type="INLINE_COMMENT",
@@ -448,9 +465,10 @@ class YunxiaoService:
         body: str | None = None,
         submit_draft_comment_ids: list[str] | None = None,
     ) -> MrReviewOutput:
-        ref = resolve_mr_ref(subject, repo=repo, config=self.config, command="yx-llm mr review")
+        ref = resolve_mr_ref(subject, repo=repo, command="yx-llm mr review")
         raw = self.client.review_change_request(
             ReviewChangeRequestRequest(
+                organization_id=ref.organization_id,
                 repository_id=ref.repo.repository_id,
                 local_id=ref.local_id,
                 review_opinion=opinion,
@@ -469,6 +487,7 @@ class YunxiaoService:
         patchsets = normalize_patchsets(
             self.client.list_change_request_patchsets(
                 ListChangeRequestPatchSetsRequest(
+                    organization_id=ref.organization_id,
                     repository_id=ref.repo.repository_id,
                     local_id=ref.local_id,
                 )
@@ -489,6 +508,7 @@ class YunxiaoService:
         return normalize_changed_files(
             self.client.get_change_request_tree(
                 GetChangeRequestTreeRequest(
+                    organization_id=ref.organization_id,
                     repository_id=ref.repo.repository_id,
                     local_id=ref.local_id,
                     from_patchset_id=from_id,
@@ -510,19 +530,26 @@ class YunxiaoService:
         checks = normalize_check_items(
             self.client.list_commit_statuses(
                 ListCommitStatusesRequest(
+                    organization_id=ref.organization_id,
                     repository_id=ref.repo.repository_id,
                     sha=head_patchset.commit_id,
                 )
             ),
             sha=head_patchset.commit_id,
         )
-        self._enrich_flow(checks, flow_pipeline_id=flow_pipeline_id, flow_run_id=flow_run_id)
+        self._enrich_flow(
+            checks,
+            organization_id=ref.organization_id,
+            flow_pipeline_id=flow_pipeline_id,
+            flow_run_id=flow_run_id,
+        )
         return checks
 
     def _enrich_flow(
         self,
         checks: list[CheckItem],
         *,
+        organization_id: str,
         flow_pipeline_id: str | None,
         flow_run_id: str | None,
     ) -> None:
@@ -534,7 +561,11 @@ class YunxiaoService:
             try:
                 flow = normalize_flow_run(
                     self.client.get_pipeline_run(
-                        GetPipelineRunRequest(pipeline_id=ids[0], pipeline_run_id=ids[1])
+                        GetPipelineRunRequest(
+                            organization_id=organization_id,
+                            pipeline_id=ids[0],
+                            pipeline_run_id=ids[1],
+                        )
                     ),
                     pipeline_id=ids[0],
                     pipeline_run_id=ids[1],

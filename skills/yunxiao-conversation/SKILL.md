@@ -35,7 +35,7 @@ Yunxiao stores comment and review body text as submitted. Preserve paragraph bre
 1. Use `--body` only for short, single-paragraph text.
 2. Use `--body-file` for quotes, bullets, code fences, Chinese/English mixed paragraphs, or multi-paragraph replies.
 3. Do not embed literal `\n` or `\n\n` sequences in shell strings for real comments.
-4. Do not read or print `YUNXIAO_TOKEN`. Do not read `.env` unless the operator explicitly asks.
+4. Do not read or print Yunxiao credentials. Authentication belongs to the `yunxiao` CLI.
 
 Safe pattern:
 
@@ -47,7 +47,7 @@ cat <<'EOF' > /tmp/yunxiao-reply.md
 - 验证命令：`uv run pytest tests/test_orders.py -q`
 EOF
 
-uv run yx-llm mr comment 128 --repo platform/order-service --body-file /tmp/yunxiao-reply.md
+uv run yx-llm mr comment 128 --repo org-1/platform/order-service --body-file /tmp/yunxiao-reply.md
 ```
 
 ## Fast Start
@@ -58,34 +58,34 @@ Use `doctor` when configuration, auth, repo selection, or API reachability is un
 
 ```bash
 uv run yx-llm doctor
-uv run yx-llm doctor --repo platform/order-service --mr 128
+uv run yx-llm doctor --repo org-1/platform/order-service --mr 128
 ```
 
-Required configuration:
+Required runtime context:
 
-1. `YUNXIAO_ENDPOINT`
-2. `YUNXIAO_ORG_ID`
-3. `YUNXIAO_TOKEN`
+1. `yunxiao` is available on `PATH`.
+2. `yunxiao auth status --json active` reports an active login.
+3. Every repo selector is a Codeup URL or `<organization>/<repository-id-or-full-path>`.
 
-`YUNXIAO_DEFAULT_REPO`, `.yx-llm.toml`, and `~/.config/yx-llm/config.toml` may provide non-sensitive defaults.
+Do not use a login organization, `yunxiao config` default, or bare repository ID to fill in a selector. Keep the same complete selector in generated follow-up commands.
 
 ### Read An MR
 
 Use plain `view` for the first pass:
 
 ```bash
-uv run yx-llm mr view 128 --repo platform/order-service
-uv run yx-llm mr view 'https://codeup.example.com/platform/order-service/merge_request/128'
+uv run yx-llm mr view 128 --repo org-1/platform/order-service
+uv run yx-llm mr view 'https://codeup.example.com/org-1/platform/order-service/merge_request/128'
 ```
 
 Use narrower reads when needed:
 
 ```bash
-uv run yx-llm mr view 128 --repo platform/order-service --show meta,description,timeline,files,checks,actions
-uv run yx-llm mr comments 128 --repo platform/order-service --type all
-uv run yx-llm mr comments 128 --repo platform/order-service --comment <comment_biz_id>
-uv run yx-llm mr files 128 --repo platform/order-service --page 1 --page-size 20
-uv run yx-llm mr checks 128 --repo platform/order-service
+uv run yx-llm mr view 128 --repo org-1/platform/order-service --show meta,description,timeline,files,checks,actions
+uv run yx-llm mr comments 128 --repo org-1/platform/order-service --type all
+uv run yx-llm mr comments 128 --repo org-1/platform/order-service --comment <comment_biz_id>
+uv run yx-llm mr files 128 --repo org-1/platform/order-service --page 1 --page-size 20
+uv run yx-llm mr checks 128 --repo org-1/platform/order-service
 ```
 
 ### Read Diff Context
@@ -93,9 +93,9 @@ uv run yx-llm mr checks 128 --repo platform/order-service
 Use `diff-start` before making line-specific review claims or writing inline comments:
 
 ```bash
-uv run yx-llm mr diff-start 128 --repo platform/order-service
-uv run yx-llm mr diff-start 128 --repo platform/order-service --path src/orders/service.py
-uv run yx-llm mr diff-start 128 --repo platform/order-service --path src/orders/service.py --hunks 2-4 --context-lines 3
+uv run yx-llm mr diff-start 128 --repo org-1/platform/order-service
+uv run yx-llm mr diff-start 128 --repo org-1/platform/order-service --path src/orders/service.py
+uv run yx-llm mr diff-start 128 --repo org-1/platform/order-service --path src/orders/service.py --hunks 2-4 --context-lines 3
 ```
 
 For line comments, copy the exact file path, single line number, and patchset identifiers from `diff-start` output.
@@ -181,22 +181,22 @@ If partially fixed or unchanged, include the reason and next step.
 1. Read the whole MR first:
 
 ```bash
-uv run yx-llm mr view 128 --repo platform/order-service
-uv run yx-llm mr checks 128 --repo platform/order-service
-uv run yx-llm mr diff-start 128 --repo platform/order-service
+uv run yx-llm mr view 128 --repo org-1/platform/order-service
+uv run yx-llm mr checks 128 --repo org-1/platform/order-service
+uv run yx-llm mr diff-start 128 --repo org-1/platform/order-service
 ```
 
 2. For large MRs, narrow by file or hunk instead of guessing:
 
 ```bash
-uv run yx-llm mr diff-start 128 --repo platform/order-service --path src/orders/service.py
-uv run yx-llm mr diff-start 128 --repo platform/order-service --path src/orders/service.py --hunks 1-3
+uv run yx-llm mr diff-start 128 --repo org-1/platform/order-service --path src/orders/service.py
+uv run yx-llm mr diff-start 128 --repo org-1/platform/order-service --path src/orders/service.py --hunks 1-3
 ```
 
 3. Before writing a new inline comment, check existing comments for the same file or topic:
 
 ```bash
-uv run yx-llm mr comments 128 --repo platform/order-service --type INLINE_COMMENT --path src/orders/service.py
+uv run yx-llm mr comments 128 --repo org-1/platform/order-service --type INLINE_COMMENT --path src/orders/service.py
 ```
 
 4. Distinguish severity clearly:
@@ -211,14 +211,14 @@ uv run yx-llm mr comments 128 --repo platform/order-service --type INLINE_COMMEN
 Use global comments for broad status or discussion:
 
 ```bash
-uv run yx-llm mr comment 128 --repo platform/order-service --body-file /tmp/yunxiao-reply.md
+uv run yx-llm mr comment 128 --repo org-1/platform/order-service --body-file /tmp/yunxiao-reply.md
 ```
 
 Use inline comments only with coordinates from `mr diff-start`:
 
 ```bash
 uv run yx-llm mr review-comment 128 \
-  --repo platform/order-service \
+  --repo org-1/platform/order-service \
   --path src/orders/service.py \
   --line 90 \
   --patchset PS_SOURCE_8d91 \
@@ -230,8 +230,8 @@ uv run yx-llm mr review-comment 128 \
 Submit one clear review opinion when the conclusion is known:
 
 ```bash
-uv run yx-llm mr review 128 --repo platform/order-service --opinion PASS --body-file /tmp/yunxiao-review.md
-uv run yx-llm mr review 128 --repo platform/order-service --opinion NOT_PASS --body-file /tmp/yunxiao-review.md
+uv run yx-llm mr review 128 --repo org-1/platform/order-service --opinion PASS --body-file /tmp/yunxiao-review.md
+uv run yx-llm mr review 128 --repo org-1/platform/order-service --opinion NOT_PASS --body-file /tmp/yunxiao-review.md
 ```
 
 Use `PASS` only when the MR is ready from your side. Use `NOT_PASS` when blocking issues remain. In the review body, state the conclusion in plain language as well.

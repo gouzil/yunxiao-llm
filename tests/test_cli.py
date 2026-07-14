@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import subprocess
+
 from typer.testing import CliRunner
 
-from yx_llm import cli
-from yx_llm.config import load_settings
+from yx_llm import cli, config
 from yx_llm.models import (
     MrComment,
     MrCommentOutput,
@@ -15,14 +16,80 @@ from yx_llm.models import (
 runner = CliRunner()
 
 
-def test_doctor_missing_config_outputs_error(monkeypatch) -> None:
-    monkeypatch.setattr(cli, "load_settings", lambda: load_settings(env={}))
+def test_doctor_missing_yunxiao_cli_outputs_install_hint(monkeypatch) -> None:
+    def missing(argv, **kwargs):
+        raise FileNotFoundError
+
+    monkeypatch.setattr(config.subprocess, "run", missing)
 
     result = runner.invoke(cli.app, ["doctor"])
 
     assert result.exit_code == 1
-    assert "Missing" not in result.output
-    assert "YUNXIAO_TOKEN" in result.output
+    assert "gouzil/yunxiao-cli" in result.output
+    assert "yunxiao CLI: failed" in result.output
+    assert "status: unhealthy" in result.output
+    assert "YUNXIAO_TOKEN" not in result.output
+
+
+def test_build_service_does_not_preload_auth_or_config(monkeypatch) -> None:
+    def unexpected(argv, **kwargs):
+        raise AssertionError(f"unexpected yunxiao call: {argv}")
+
+    monkeypatch.setattr(config.subprocess, "run", unexpected)
+
+    service = cli.build_service("yx-llm mr view")
+
+    assert service is not None
+
+
+def test_doctor_checks_login_without_default_context(monkeypatch) -> None:
+    calls: list[list[str]] = []
+
+    def run(argv, **kwargs):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, '{"active":true}', "")
+
+    monkeypatch.setattr(config.subprocess, "run", run)
+
+    result = runner.invoke(cli.app, ["doctor"])
+
+    assert result.exit_code == 0
+    assert calls == [["yunxiao", "auth", "status", "--json", "active"]]
+    assert "active login: ok" in result.output
+    assert "endpoint" not in result.output
+    assert "organization_id" not in result.output
+    assert "default_repo" not in result.output
+
+
+def test_doctor_probes_explicit_repository_and_mr(monkeypatch) -> None:
+    calls: list[list[str]] = []
+
+    def run(argv, **kwargs):
+        calls.append(argv)
+        if argv[1:3] == ["auth", "status"]:
+            output = '{"active":true}'
+        elif argv[3].endswith("?search=platform%2Forder-service&perPage=100"):
+            output = '[{"id":7123450,"pathWithNamespace":"org-1/platform/order-service"}]'
+        else:
+            output = "{}"
+        return subprocess.CompletedProcess(argv, 0, output, "")
+
+    monkeypatch.setattr(config.subprocess, "run", run)
+
+    result = runner.invoke(
+        cli.app,
+        ["doctor", "--repo", "org-1/platform/order-service", "--mr", "128"],
+    )
+
+    assert result.exit_code == 0
+    assert calls[1][3] == (
+        "/oapi/v1/codeup/organizations/org-1/repositories?"
+        "search=platform%2Forder-service&perPage=100"
+    )
+    assert calls[2][3] == (
+        "/oapi/v1/codeup/organizations/org-1/repositories/7123450/changeRequests/128"
+    )
+    assert "merge request (`128`): ok" in result.output
 
 
 def test_comment_command_success(monkeypatch) -> None:
@@ -89,7 +156,6 @@ class FakeService:
                 source="path",
             ),
             organization_id="org-1",
-            endpoint="https://devops.example.com",
         )
 
     def close(self) -> None:

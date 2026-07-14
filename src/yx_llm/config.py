@@ -1,75 +1,95 @@
 from __future__ import annotations
 
-import os
-import tomllib
-from collections.abc import Mapping
-from pathlib import Path
+import json
+import re
+import subprocess
+from typing import Any
 
-from .errors import MissingConfigError
-from .models import YunxiaoConfig, YunxiaoSettings
-
-
-def load_local_config(path: Path | None = None) -> dict[str, str]:
-    candidates = (
-        [path]
-        if path
-        else [Path.cwd() / ".yx-llm.toml", Path.home() / ".config/yx-llm/config.toml"]
-    )
-    for candidate in candidates:
-        if candidate and candidate.exists():
-            with candidate.open("rb") as fh:
-                data = tomllib.load(fh)
-            section = data.get("yunxiao", data)
-            return {str(key): str(value) for key, value in section.items() if value is not None}
-    return {}
+from .errors import YxLlmError
 
 
-def load_settings(
+def run_yunxiao(
+    args: list[str],
     *,
-    env: Mapping[str, str] | None = None,
-    config_path: Path | None = None,
-) -> YunxiaoSettings:
-    source = env or os.environ
-    local = load_local_config(config_path)
-    endpoint = source.get("YUNXIAO_ENDPOINT") or local.get("endpoint")
-    organization_id = (
-        source.get("YUNXIAO_ORG_ID") or local.get("organization_id") or local.get("org_id")
+    command: str,
+    parse_json: bool = True,
+    allow_empty: bool = False,
+) -> Any:
+    argv = ["yunxiao", *args]
+    try:
+        result = subprocess.run(argv, capture_output=True, text=True, check=False)
+    except FileNotFoundError as exc:
+        raise YxLlmError(
+            "yunxiao CLI is required; install gouzil/yunxiao-cli",
+            category="configuration",
+            command=command,
+            next_commands=[
+                "go install github.com/gouzil/yunxiao-cli/cmd/yunxiao@latest",
+                "yunxiao auth login",
+            ],
+        ) from exc
+
+    if result.returncode:
+        detail = _redact(result.stderr.strip()) or f"exit status {result.returncode}"
+        category = _error_category(detail)
+        raise YxLlmError(
+            f"yunxiao CLI failed: {detail}",
+            category=category,
+            command=command,
+            next_commands=["yunxiao auth login"] if category == "authentication" else None,
+        )
+
+    output = result.stdout.strip()
+    if not output:
+        if allow_empty:
+            return None
+        raise YxLlmError("yunxiao CLI returned empty output", category="api", command=command)
+    if not parse_json:
+        return output
+    try:
+        return json.loads(output)
+    except json.JSONDecodeError as exc:
+        raise YxLlmError(
+            "yunxiao CLI returned invalid JSON", category="api", command=command
+        ) from exc
+
+
+def _error_category(detail: str) -> str:
+    lowered = detail.lower()
+    if any(word in lowered for word in ("403", "forbidden", "permission", "权限")):
+        return "permission"
+    if any(
+        word in lowered
+        for word in ("401", "auth", "login", "unauthorized", "invalidtoken", "未登录", "认证")
+    ):
+        return "authentication"
+    if any(
+        word in lowered
+        for word in (
+            "network",
+            "timeout",
+            "connection",
+            "dial tcp",
+            "no such host",
+            "deadline exceeded",
+            "网络",
+        )
+    ):
+        return "network"
+    return "api"
+
+
+def _redact(detail: str) -> str:
+    detail = re.sub(
+        r'(?i)(["\'](?:x-yunxiao-token|access_?token|token|authorization|password)["\'])'
+        r'(\s*:\s*["\'])[^"\']*',
+        r"\1\2<redacted>",
+        detail,
     )
-    default_repo = source.get("YUNXIAO_DEFAULT_REPO") or local.get("default_repo")
-    token = source.get("YUNXIAO_TOKEN")
-    return YunxiaoSettings(
-        endpoint=endpoint.rstrip("/") if endpoint else None,
-        organization_id=organization_id,
-        token=token,
-        default_repo=default_repo,
+    detail = re.sub(r"(?i)\bbearer\s+\S+", "Bearer <redacted>", detail)
+    detail = re.sub(
+        r"(?i)\b(access_?token|token|authorization|password)\b\s*[:=]\s*\S+",
+        r"\1=<redacted>",
+        detail,
     )
-
-
-def require_config(settings: YunxiaoSettings, *, command: str) -> YunxiaoConfig:
-    missing: list[str] = []
-    if not settings.token:
-        missing.append("YUNXIAO_TOKEN")
-    if not settings.organization_id:
-        missing.append("YUNXIAO_ORG_ID")
-    if not settings.endpoint:
-        missing.append("YUNXIAO_ENDPOINT")
-    if missing:
-        raise MissingConfigError(missing, command=command)
-    return YunxiaoConfig(
-        endpoint=settings.endpoint or "",
-        organization_id=settings.organization_id or "",
-        token=settings.token or "",
-        default_repo=settings.default_repo,
-    )
-
-
-def auth_headers(config: YunxiaoConfig) -> dict[str, str]:
-    return {"x-yunxiao-token": config.token}
-
-
-def redact_secret(value: str | None) -> str:
-    if not value:
-        return "(not set)"
-    if len(value) <= 8:
-        return "<redacted>"
-    return f"{value[:4]}...{value[-4:]}"
+    return detail[:300]
