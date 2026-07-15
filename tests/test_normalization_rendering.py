@@ -101,7 +101,12 @@ def test_changed_tree_items_are_normalized() -> None:
     assert files[0].add_lines == 11
 
 
-def test_service_does_not_reuse_organization_between_requests(fixture_json) -> None:
+def test_service_does_not_reuse_organization_between_requests(fixture_json, monkeypatch) -> None:
+    monkeypatch.setattr(
+        config.subprocess,
+        "run",
+        lambda argv, **kwargs: subprocess.CompletedProcess(argv, 0, '{"active":true}', ""),
+    )
     client = FakeClient(fixture_json)
     service = YunxiaoService(client=client)
 
