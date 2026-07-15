@@ -3,6 +3,7 @@ from __future__ import annotations
 import subprocess
 
 from yx_llm import config
+from yx_llm.api import YunxiaoApiClient
 from yx_llm.models import GetChangeRequestRequest
 from yx_llm.normalization import first_added_line, flow_ids_from_url, normalize_changed_files
 from yx_llm.render import render_checks, render_diff_start, render_mr_view
@@ -116,7 +117,7 @@ def test_service_does_not_reuse_organization_between_requests(fixture_json, monk
     assert client.organizations == ["org-a", "org-b"]
 
 
-class FakeClient:
+class FakeClient(YunxiaoApiClient):
     def __init__(self, fixture_json, *, statuses: str = "statuses.json") -> None:
         self.fixture_json = fixture_json
         self.statuses = statuses

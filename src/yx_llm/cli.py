@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, overload
 
 import typer
 
@@ -321,6 +321,26 @@ def review(
     finally:
         if service:
             service.close()
+
+
+@overload
+def _read_body(
+    *,
+    body: str | None,
+    body_file: str | None,
+    command: str,
+    optional: Literal[False] = False,
+) -> str: ...
+
+
+@overload
+def _read_body(
+    *,
+    body: str | None,
+    body_file: str | None,
+    command: str,
+    optional: Literal[True],
+) -> str | None: ...
 
 
 def _read_body(

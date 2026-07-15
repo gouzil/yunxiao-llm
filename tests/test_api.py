@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import subprocess
+from collections.abc import Callable
+from typing import Any
 
 import pytest
 
@@ -157,7 +159,7 @@ def test_all_api_paths_use_the_current_request_organization(monkeypatch) -> None
     monkeypatch.setattr(config.subprocess, "run", run)
     client = YunxiaoApiClient()
 
-    requests = [
+    requests: list[tuple[Callable[[Any], Any], Any]] = [
         (
             client.get_change_request,
             GetChangeRequestRequest(organization_id="org-1", repository_id="repo", local_id=1),

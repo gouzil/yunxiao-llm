@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
-from typing import Any
+from typing import Any, Literal, cast, overload
 
 from .api import unwrap_data
 from .models import (
@@ -312,7 +312,9 @@ def build_timeline(
         )
     for comment in comments:
         body_preview = _preview(comment.content, body_limit)
-        hidden = "large_body" if len(comment.content) > body_limit else None
+        hidden: Literal["large_body"] | None = (
+            "large_body" if len(comment.content) > body_limit else None
+        )
         actor = comment.author
         actor_prefix = f"@{actor.display_name}: " if actor else ""
         events.append(
@@ -370,20 +372,28 @@ def _normalize_comment(item: Any) -> MrComment:
         item = {}
     file_path = _to_str(pick(item, "filePath", "file_path", "path"))
     line_number = _to_int(pick(item, "lineNumber", "line", "newLine"), none=True)
-    comment_type = _to_str(pick(item, "commentType", "type"))
-    if comment_type not in {"GLOBAL_COMMENT", "INLINE_COMMENT"}:
-        comment_type = "INLINE_COMMENT" if file_path or line_number else "GLOBAL_COMMENT"
-    state = _to_str(pick(item, "state", "status"))
-    if state not in {"OPENED", "DRAFT"}:
-        state = None
+    raw_comment_type = _to_str(pick(item, "commentType", "type"))
+    comment_type = cast(
+        Literal["GLOBAL_COMMENT", "INLINE_COMMENT"],
+        raw_comment_type
+        if raw_comment_type in {"GLOBAL_COMMENT", "INLINE_COMMENT"}
+        else "INLINE_COMMENT"
+        if file_path or line_number
+        else "GLOBAL_COMMENT",
+    )
+    raw_state = _to_str(pick(item, "state", "status"))
+    state = cast(
+        Literal["OPENED", "DRAFT"] | None,
+        raw_state if raw_state in {"OPENED", "DRAFT"} else None,
+    )
     children = [_normalize_comment(child) for child in _as_list(pick(item, "children", "replies"))]
     return MrComment(
         comment_biz_id=_to_str(pick(item, "commentBizId", "id", "bizId", default="unknown"))
         or "unknown",
         root_comment_biz_id=_to_str(pick(item, "rootCommentBizId", "rootId")),
         parent_comment_biz_id=_to_str(pick(item, "parentCommentBizId", "parentId")),
-        comment_type=comment_type,  # type: ignore[arg-type]
-        state=state,  # type: ignore[arg-type]
+        comment_type=comment_type,
+        state=state,
         resolved=_to_bool(pick(item, "resolved", "isResolved")),
         content=_to_str(pick(item, "content", "body", "text", default="")) or "",
         author=normalize_user(pick(item, "author", "createdBy", "creator", "user")),
@@ -456,6 +466,14 @@ def _to_bool(value: Any) -> bool | None:
         if lowered in {"false", "0", "no"}:
             return False
     return bool(value)
+
+
+@overload
+def _to_int(value: Any, default: int = 0, *, none: Literal[False] = False) -> int: ...
+
+
+@overload
+def _to_int(value: Any, default: int = 0, *, none: Literal[True]) -> int | None: ...
 
 
 def _to_int(value: Any, default: int = 0, *, none: bool = False) -> int | None:

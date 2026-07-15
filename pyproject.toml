@@ -19,6 +19,7 @@ test = [
 ]
 dev = [
   "prek>=0.3.5",
+  "ty>=0.0.59",
 ]
 
 [project.scripts]

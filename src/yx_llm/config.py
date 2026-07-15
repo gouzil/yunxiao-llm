@@ -5,7 +5,7 @@ import re
 import subprocess
 from typing import Any
 
-from .errors import YxLlmError
+from .errors import ErrorCategory, YxLlmError
 
 
 def run_yunxiao(
@@ -54,7 +54,7 @@ def run_yunxiao(
         ) from exc
 
 
-def _error_category(detail: str) -> str:
+def _error_category(detail: str) -> ErrorCategory:
     lowered = detail.lower()
     if any(word in lowered for word in ("403", "forbidden", "permission", "权限")):
         return "permission"
