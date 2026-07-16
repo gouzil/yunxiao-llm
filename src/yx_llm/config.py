@@ -58,9 +58,9 @@ def _error_category(detail: str) -> ErrorCategory:
     lowered = detail.lower()
     if any(word in lowered for word in ("403", "forbidden", "permission", "权限")):
         return "permission"
-    if any(
+    if re.search(r"\bauth(?:entication)?\b", lowered) or any(
         word in lowered
-        for word in ("401", "auth", "login", "unauthorized", "invalidtoken", "未登录", "认证")
+        for word in ("401", "login", "unauthorized", "invalidtoken", "未登录", "认证")
     ):
         return "authentication"
     if any(

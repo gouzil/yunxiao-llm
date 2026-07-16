@@ -243,6 +243,8 @@ def test_all_api_paths_use_the_current_request_organization(monkeypatch) -> None
         ("403 permission denied", "permission"),
         ("dial tcp: no such host", "network"),
         ("context deadline exceeded", "network"),
+        ("author lookup failed", "api"),
+        ("oauth provider unavailable", "api"),
         ("unexpected CLI failure", "api"),
     ],
 )

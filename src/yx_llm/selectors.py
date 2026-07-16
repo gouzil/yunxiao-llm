@@ -61,7 +61,7 @@ def parse_repo_selector(value: str) -> ParsedRepo:
             command="selector",
         )
     organization_id, repository = normalized.split("/", 1)
-    if not organization_id or not repository:
+    if not organization_id or not repository or "//" in normalized:
         raise YxLlmError(
             "repository selector must be a Codeup URL or "
             "<organization>/<repository-id-or-full-path>",

@@ -37,7 +37,9 @@ yunxiao llm mr view 128 --repo org-1/platform/order-service
 `<organization>/<repository-id-or-full-path>`，不会从宿主默认配置补全。如果 `llm`
 与核心命令或 alias 冲突，可改用 `yunxiao extension exec llm <args>`。本地安装使用链接跟随当前源码，修改后通常无需重新安装。
 
-宿主不会通过扩展进程环境传递 PAT，但扩展仍以当前用户权限运行，并未被安全沙箱隔离；只安装和运行可信源码。
+扩展运行依赖宿主过滤 PAT；在所用 `yunxiao` CLI 通过下方冒烟检查前，不要假设
+`YUNXIAO_TOKEN` 已与扩展进程隔离。扩展仍以当前用户权限运行，并未被安全沙箱隔离；
+只安装和运行可信源码。
 
 ## 本地检查
 
@@ -53,6 +55,8 @@ uv run pytest -q
 扩展冒烟任务还需要本机可执行的 `yunxiao` 和 `uv`。它使用临时
 `YUNXIAO_CONFIG_DIR` 安装本仓库和 PAT 探针，验证安装、发现、命令分发及
 `YUNXIAO_TOKEN` 隔离，并在成功或失败后清理测试状态，不修改用户默认扩展目录。
+如果 PAT 探针失败，说明当前宿主仍会把 `YUNXIAO_TOKEN` 传入扩展；升级
+`yunxiao` CLI 后重试。
 
 ## 配置
 

@@ -32,7 +32,10 @@ def test_parse_bare_repository_id_is_rejected() -> None:
     assert "<organization>/<repository-id-or-full-path>" in exc.value.message
 
 
-@pytest.mark.parametrize("selector", ["org-1/", "/repository", "//"])
+@pytest.mark.parametrize(
+    "selector",
+    ["org-1/", "/repository", "//", "org-1//repo", "org-1/repo//sub"],
+)
 def test_parse_repository_address_requires_both_parts(selector: str) -> None:
     with pytest.raises(YxLlmError) as exc:
         parse_repo_selector(selector)
