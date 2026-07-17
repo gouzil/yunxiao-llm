@@ -41,6 +41,14 @@ yunxiao llm mr view 128 --repo org-1/platform/order-service
 `YUNXIAO_TOKEN` 已与扩展进程隔离。扩展仍以当前用户权限运行，并未被安全沙箱隔离；
 只安装和运行可信源码。
 
+## 安装 Agent Skill
+
+快速安装本仓库的 MR 会话 skill：
+
+```bash
+npx skills add gouzil/yunxiao-llm --skill yunxiao-conversation
+```
+
 ## 本地检查
 
 项目使用 `prek` 运行常见提交前检查和 Ruff：
