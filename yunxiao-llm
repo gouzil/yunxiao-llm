@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+
+entry=$0
+if [ -L "$entry" ]; then
+    entry=$(readlink "$entry")
+fi
+repo_dir=$(CDPATH= cd -- "$(dirname -- "$entry")" && pwd)
+
+exec uv run --project "$repo_dir" yx-llm "$@"

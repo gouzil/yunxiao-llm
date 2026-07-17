@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, overload
 
 import typer
 
-from .config import load_settings, require_config
 from .errors import YxLlmError
+from .models import DoctorOutput, DoctorProbe
 from .render import (
     parse_show,
     render_checks,
@@ -28,9 +28,7 @@ app.add_typer(mr_app, name="mr")
 
 
 def build_service(command: str) -> YunxiaoService:
-    settings = load_settings()
-    config = require_config(settings, command=command)
-    return YunxiaoService(config)
+    return YunxiaoService(command=command)
 
 
 @app.command()
@@ -44,7 +42,19 @@ def doctor(
         service = build_service(command)
         typer.echo(render_doctor(service.doctor(repo=repo, mr=mr)))
     except YxLlmError as exc:
-        typer.echo(render_error(exc.to_command_error()), err=True)
+        probe_name = "active login" if exc.category == "authentication" else "yunxiao CLI"
+        detail = exc.message
+        if exc.next_commands:
+            detail += f"; try: {exc.next_commands[0]}"
+        typer.echo(
+            render_doctor(
+                DoctorOutput(
+                    probes=[DoctorProbe(name=probe_name, ok=False, detail=detail)],
+                    status="unhealthy",
+                )
+            ),
+            err=True,
+        )
         raise typer.Exit(1) from exc
     finally:
         if service:
@@ -311,6 +321,26 @@ def review(
     finally:
         if service:
             service.close()
+
+
+@overload
+def _read_body(
+    *,
+    body: str | None,
+    body_file: str | None,
+    command: str,
+    optional: Literal[False] = False,
+) -> str: ...
+
+
+@overload
+def _read_body(
+    *,
+    body: str | None,
+    body_file: str | None,
+    command: str,
+    optional: Literal[True],
+) -> str | None: ...
 
 
 def _read_body(

@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-from yx_llm.config import load_settings, require_config
+import subprocess
+
+from yx_llm import config
+from yx_llm.api import YunxiaoApiClient
 from yx_llm.models import GetChangeRequestRequest
 from yx_llm.normalization import first_added_line, flow_ids_from_url, normalize_changed_files
 from yx_llm.render import render_checks, render_diff_start, render_mr_view
@@ -8,7 +11,7 @@ from yx_llm.service import YunxiaoService
 
 
 def test_service_renders_mr_view_snapshot(fixture_json) -> None:
-    service = YunxiaoService(_config(), client=FakeClient(fixture_json))
+    service = YunxiaoService(client=FakeClient(fixture_json))
 
     output = service.view("128", repo="platform/order-service", page_size=2)
     text = render_mr_view(output)
@@ -20,8 +23,27 @@ def test_service_renders_mr_view_snapshot(fixture_json) -> None:
     assert "Start review: `yx-llm mr diff-start 128 --repo platform/order-service`" in text
 
 
+def test_doctor_reports_cli_context_and_remote_probe(fixture_json, monkeypatch) -> None:
+    monkeypatch.setattr(
+        config.subprocess,
+        "run",
+        lambda argv, **kwargs: subprocess.CompletedProcess(argv, 0, '{"active":true}', ""),
+    )
+    service = YunxiaoService(client=FakeClient(fixture_json))
+
+    output = service.doctor(repo="org-1/platform/order-service", mr=128)
+
+    assert output.status == "ok"
+    assert [probe.name for probe in output.probes] == [
+        "yunxiao CLI",
+        "active login",
+        "repository selector (`org-1/platform/order-service`)",
+        "merge request (`128`)",
+    ]
+
+
 def test_diff_start_marks_single_commentable_line(fixture_json) -> None:
-    service = YunxiaoService(_config(), client=FakeClient(fixture_json))
+    service = YunxiaoService(client=FakeClient(fixture_json))
 
     output = service.diff_start("128", repo="platform/order-service", path="src/orders/service.py")
     text = render_diff_start(output)
@@ -32,9 +54,7 @@ def test_diff_start_marks_single_commentable_line(fixture_json) -> None:
 
 
 def test_checks_without_commit_status_still_renders(fixture_json) -> None:
-    service = YunxiaoService(
-        _config(), client=FakeClient(fixture_json, statuses="empty_statuses.json")
-    )
+    service = YunxiaoService(client=FakeClient(fixture_json, statuses="empty_statuses.json"))
 
     output = service.checks("128", repo="platform/order-service")
     text = render_checks(output)
@@ -82,15 +102,32 @@ def test_changed_tree_items_are_normalized() -> None:
     assert files[0].add_lines == 11
 
 
-class FakeClient:
+def test_service_does_not_reuse_organization_between_requests(fixture_json, monkeypatch) -> None:
+    monkeypatch.setattr(
+        config.subprocess,
+        "run",
+        lambda argv, **kwargs: subprocess.CompletedProcess(argv, 0, '{"active":true}', ""),
+    )
+    client = FakeClient(fixture_json)
+    service = YunxiaoService(client=client)
+
+    service.doctor(repo="org-a/repo", mr=1)
+    service.doctor(repo="org-b/repo", mr=2)
+
+    assert client.organizations == ["org-a", "org-b"]
+
+
+class FakeClient(YunxiaoApiClient):
     def __init__(self, fixture_json, *, statuses: str = "statuses.json") -> None:
         self.fixture_json = fixture_json
         self.statuses = statuses
+        self.organizations: list[str] = []
 
     def close(self) -> None:
         pass
 
     def get_change_request(self, req: GetChangeRequestRequest):
+        self.organizations.append(req.organization_id)
         return self.fixture_json("mr_detail.json")
 
     def list_change_request_patchsets(self, req):
@@ -110,16 +147,3 @@ class FakeClient:
 
     def get_pipeline_run(self, req):
         return self.fixture_json("flow_run.json")
-
-
-def _config():
-    return require_config(
-        load_settings(
-            env={
-                "YUNXIAO_TOKEN": "secret-token",
-                "YUNXIAO_ORG_ID": "org-1",
-                "YUNXIAO_ENDPOINT": "https://devops.example.com",
-            }
-        ),
-        command="test",
-    )

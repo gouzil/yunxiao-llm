@@ -39,5 +39,8 @@ jobs:
       - name: Run hooks
         run: uv run prek run --all-files
 
+      - name: Run type checks
+        run: uv run ty check
+
       - name: Run tests
         run: uv run pytest -q

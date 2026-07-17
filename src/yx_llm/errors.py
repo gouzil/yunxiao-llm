@@ -27,7 +27,7 @@ class YxLlmError(Exception):
     ) -> None:
         super().__init__(message)
         self.message = message
-        self.category = category
+        self.category: ErrorCategory = category
         self.command = command
         self.target = target
         self.next_commands = next_commands or []

@@ -4,13 +4,14 @@ from dataclasses import dataclass
 from urllib.parse import quote, unquote, urlparse
 
 from .errors import YxLlmError
-from .models import CommandTarget, NormalizedMrRef, NormalizedRepo, YunxiaoConfig
+from .models import CommandTarget, NormalizedMrRef, NormalizedRepo
 
 MR_MARKERS = {"merge_request", "merge_requests", "merge-request", "merge-requests"}
 
 
 @dataclass(frozen=True)
 class ParsedRepo:
+    organization_id: str
     repo: NormalizedRepo
     local_id: int | None = None
 
@@ -36,33 +37,44 @@ def parse_repo_selector(value: str) -> ParsedRepo:
                 category="selector",
                 command="selector",
             )
+        organization_id, *repository_segments = repo_segments
         display = "/".join(repo_segments)
-        repository_id = quote(display, safe="")
+        repository_id = quote("/".join(repository_segments), safe="")
         return ParsedRepo(
+            organization_id=organization_id,
             repo=NormalizedRepo(repository_id=repository_id, display=display, source="web_url"),
             local_id=local_id,
         )
-    if raw.isdigit():
-        return ParsedRepo(
-            repo=NormalizedRepo(
-                repository_id=raw,
-                display=raw,
-                source="id",
-            )
-        )
     if "/" not in raw:
         raise YxLlmError(
-            "repository selector must be a Codeup URL, repository ID, or full repository path",
+            "repository selector must be a Codeup URL or "
+            "<organization>/<repository-id-or-full-path>",
             category="selector",
             command="selector",
         )
     normalized = raw.strip("/")
+    if "/" not in normalized:
+        raise YxLlmError(
+            "repository selector must be a Codeup URL or "
+            "<organization>/<repository-id-or-full-path>",
+            category="selector",
+            command="selector",
+        )
+    organization_id, repository = normalized.split("/", 1)
+    if not organization_id or not repository or "//" in normalized:
+        raise YxLlmError(
+            "repository selector must be a Codeup URL or "
+            "<organization>/<repository-id-or-full-path>",
+            category="selector",
+            command="selector",
+        )
     return ParsedRepo(
+        organization_id=organization_id,
         repo=NormalizedRepo(
-            repository_id=quote(normalized, safe=""),
+            repository_id=quote(repository, safe=""),
             display=normalized,
             source="path",
-        )
+        ),
     )
 
 
@@ -91,27 +103,26 @@ def resolve_mr_ref(
     subject: str,
     *,
     repo: str | None,
-    config: YunxiaoConfig,
     command: str,
 ) -> NormalizedMrRef:
     local_id, subject_repo = parse_mr_subject(subject)
     repo_selector = subject_repo
     if repo_selector is None:
-        chosen_repo = repo or config.default_repo
-        if not chosen_repo:
+        if not repo:
             raise YxLlmError(
                 "--repo is required when the merge request selector is a local ID",
                 category="selector",
                 command=command,
                 target=CommandTarget(local_id=local_id),
-                next_commands=[f"{command} {subject} --repo <repository-id-or-full-path>"],
+                next_commands=[
+                    f"{command} {subject} --repo <organization>/<repository-id-or-full-path>"
+                ],
             )
-        repo_selector = parse_repo_selector(chosen_repo)
+        repo_selector = parse_repo_selector(repo)
     if local_id is None:
         raise YxLlmError("missing merge request local ID", category="selector", command=command)
     return NormalizedMrRef(
         local_id=local_id,
         repo=repo_selector.repo,
-        organization_id=config.organization_id,
-        endpoint=config.endpoint,
+        organization_id=repo_selector.organization_id,
     )

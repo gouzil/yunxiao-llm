@@ -54,14 +54,13 @@ class ReviewerSummary(UserSummary):
 class NormalizedRepo(YxBaseModel):
     repository_id: str
     display: str
-    source: Literal["web_url", "path", "id"]
+    source: Literal["web_url", "path"]
 
 
 class NormalizedMrRef(YxBaseModel):
     local_id: int
     repo: NormalizedRepo
     organization_id: str
-    endpoint: str
 
 
 class MrOverview(YxBaseModel):
@@ -193,11 +192,6 @@ class DoctorProbe(YxBaseModel):
 
 class DoctorOutput(YxBaseModel):
     entrypoint: Literal["yx-llm"] = "yx-llm"
-    endpoint: str = ""
-    organization_id: str = ""
-    token_source: Literal["YUNXIAO_TOKEN"] = "YUNXIAO_TOKEN"
-    token_redacted: bool = True
-    default_repo: str | None = None
     probes: list[DoctorProbe] = Field(default_factory=list)
     status: Literal["ok", "unhealthy"] = "unhealthy"
 
@@ -305,33 +299,20 @@ class MrReviewOutput(YxBaseModel):
     result: bool
 
 
-class YunxiaoSettings(YxBaseModel):
-    endpoint: str | None = None
-    organization_id: str | None = None
-    token: str | None = None
-    token_source: Literal["YUNXIAO_TOKEN"] = "YUNXIAO_TOKEN"
-    default_repo: str | None = None
-
-
-class YunxiaoConfig(YxBaseModel):
-    endpoint: str
-    organization_id: str
-    token: str
-    token_source: Literal["YUNXIAO_TOKEN"] = "YUNXIAO_TOKEN"
-    default_repo: str | None = None
-
-
 class GetChangeRequestRequest(YxBaseModel):
+    organization_id: str = Field(serialization_alias="organizationId")
     repository_id: str = Field(serialization_alias="repositoryId")
     local_id: int = Field(serialization_alias="localId")
 
 
 class ListChangeRequestPatchSetsRequest(YxBaseModel):
+    organization_id: str = Field(serialization_alias="organizationId")
     repository_id: str = Field(serialization_alias="repositoryId")
     local_id: int = Field(serialization_alias="localId")
 
 
 class ListMergeRequestCommentsRequest(YxBaseModel):
+    organization_id: str = Field(serialization_alias="organizationId")
     repository_id: str = Field(serialization_alias="repositoryId")
     local_id: int = Field(serialization_alias="localId")
     comment_biz_id_list: list[str] = Field(
@@ -352,6 +333,7 @@ class ListMergeRequestCommentsRequest(YxBaseModel):
 
 
 class GetChangeRequestTreeRequest(YxBaseModel):
+    organization_id: str = Field(serialization_alias="organizationId")
     repository_id: str = Field(serialization_alias="repositoryId")
     local_id: int = Field(serialization_alias="localId")
     from_patchset_id: str = Field(serialization_alias="fromPatchSetId")
@@ -359,6 +341,7 @@ class GetChangeRequestTreeRequest(YxBaseModel):
 
 
 class GetCompareRequest(YxBaseModel):
+    organization_id: str = Field(serialization_alias="organizationId")
     repository_id: str = Field(serialization_alias="repositoryId")
     from_ref: str = Field(serialization_alias="from")
     to_ref: str = Field(serialization_alias="to")
@@ -368,6 +351,7 @@ class GetCompareRequest(YxBaseModel):
 
 
 class ListCommitStatusesRequest(YxBaseModel):
+    organization_id: str = Field(serialization_alias="organizationId")
     repository_id: str = Field(serialization_alias="repositoryId")
     sha: str
     page: int | None = None
@@ -375,6 +359,7 @@ class ListCommitStatusesRequest(YxBaseModel):
 
 
 class CreateChangeRequestCommentRequest(YxBaseModel):
+    organization_id: str = Field(serialization_alias="organizationId")
     repository_id: str = Field(serialization_alias="repositoryId")
     local_id: int = Field(serialization_alias="localId")
     comment_type: Literal["GLOBAL_COMMENT", "INLINE_COMMENT"] = Field(
@@ -399,6 +384,7 @@ class CreateChangeRequestCommentRequest(YxBaseModel):
 
 
 class ReviewChangeRequestRequest(YxBaseModel):
+    organization_id: str = Field(serialization_alias="organizationId")
     repository_id: str = Field(serialization_alias="repositoryId")
     local_id: int = Field(serialization_alias="localId")
     review_opinion: Literal["PASS", "NOT_PASS"] = Field(serialization_alias="reviewOpinion")
@@ -410,11 +396,13 @@ class ReviewChangeRequestRequest(YxBaseModel):
 
 
 class GetPipelineRunRequest(YxBaseModel):
+    organization_id: str = Field(serialization_alias="organizationId")
     pipeline_id: str = Field(serialization_alias="pipelineId")
     pipeline_run_id: str = Field(serialization_alias="pipelineRunId")
 
 
 class ListPipelineRunsRequest(YxBaseModel):
+    organization_id: str = Field(serialization_alias="organizationId")
     pipeline_id: str = Field(serialization_alias="pipelineId")
     page: int | None = None
     per_page: int | None = Field(default=None, serialization_alias="perPage")

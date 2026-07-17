@@ -2,11 +2,12 @@
 
 `yx-llm` 是一个面向云效 Codeup 合并请求的 Python CLI。它把合并请求里的元信息、评论、patchset、变更文件、diff、commit status 和可选 Flow 运行详情整理成适合 LLM 阅读的结构化文本，并在输出中给出下一步可执行命令。
 
-它借鉴 `gh-llm` 的交互方式，但不伪装成 GitHub CLI，也不做 GitHub 兼容层。第一版直接使用云效 OpenAPI，并保留云效自己的概念：MR local ID、Codeup 仓库 selector、patchset ID、commit status、PASS/NOT_PASS 评审意见。
+它借鉴 `gh-llm` 的交互方式，但不伪装成 GitHub CLI，也不做 GitHub 兼容层。所有云效访问都通过 `yunxiao` CLI 完成，同时保留云效自己的概念：MR local ID、Codeup 仓库 selector、patchset ID、commit status、PASS/NOT_PASS 评审意见。
 
 ## 安装
 
 ```bash
+go install github.com/gouzil/yunxiao-cli/cmd/yunxiao@latest
 pip install -e .
 ```
 
@@ -14,6 +15,38 @@ pip install -e .
 
 ```bash
 yx-llm
+```
+
+## 作为 Yunxiao CLI 扩展
+
+在仓库根目录安装本地扩展：
+
+```bash
+yunxiao extension install . --yes
+yunxiao llm --help
+```
+
+扩展入口原样复用现有命令契约：`yx-llm <args>` 对应 `yunxiao llm <args>`。例如：
+
+```bash
+yunxiao llm doctor --repo org-1/platform/order-service --mr 128
+yunxiao llm mr view 128 --repo org-1/platform/order-service
+```
+
+需要仓库上下文时仍须传入 Codeup URL 或
+`<organization>/<repository-id-or-full-path>`，不会从宿主默认配置补全。如果 `llm`
+与核心命令或 alias 冲突，可改用 `yunxiao extension exec llm <args>`。本地安装使用链接跟随当前源码，修改后通常无需重新安装。
+
+扩展运行依赖宿主过滤 PAT；在所用 `yunxiao` CLI 通过下方冒烟检查前，不要假设
+`YUNXIAO_TOKEN` 已与扩展进程隔离。扩展仍以当前用户权限运行，并未被安全沙箱隔离；
+只安装和运行可信源码。
+
+## 安装 Agent Skill
+
+快速安装本仓库的 MR 会话 skill：
+
+```bash
+npx skills add gouzil/yunxiao-llm --skill yunxiao-conversation
 ```
 
 ## 本地检查
@@ -24,29 +57,31 @@ yx-llm
 uv sync --extra test --extra dev
 uv run prek run --all-files
 uv run pytest -q
+./scripts/smoke-extension.sh
 ```
+
+扩展冒烟任务还需要本机可执行的 `yunxiao` 和 `uv`。它使用临时
+`YUNXIAO_CONFIG_DIR` 安装本仓库和 PAT 探针，验证安装、发现、命令分发及
+`YUNXIAO_TOKEN` 隔离，并在成功或失败后清理测试状态，不修改用户默认扩展目录。
+如果 PAT 探针失败，说明当前宿主仍会把 `YUNXIAO_TOKEN` 传入扩展；升级
+`yunxiao` CLI 后重试。
 
 ## 配置
 
-访问 token 只从 `YUNXIAO_TOKEN` 环境变量读取，不写入本地配置文件。
+`yx-llm` 复用 `yunxiao` CLI 的登录状态，不读取或保存 token。先完成登录并确认活动上下文：
 
 ```bash
-export YUNXIAO_ENDPOINT='https://devops.example.com'
-export YUNXIAO_ORG_ID='<organization-id>'
-export YUNXIAO_TOKEN='<personal-access-token>'
+yunxiao auth login
+yunxiao auth status --json active
 ```
 
-非敏感默认值可以来自环境变量，也可以写在当前目录的 `.yx-llm.toml` 或 `~/.config/yx-llm/config.toml` 中：
+仓库 selector 必须显式携带 organization：使用 Codeup URL，或
+`<organization>/<repository-id-or-full-path>`。`yx-llm` 不读取 CLI 中的默认
+organization 或默认仓库。`yx-llm doctor` 会检查 CLI 和活动登录，并可继续探测显式指定的 repo/MR。
 
-```toml
-endpoint = "https://devops.example.com"
-organization_id = "64f0c2a9"
-default_repo = "platform/order-service"
-```
+## 权限
 
-## 令牌权限
-
-云效个人访问令牌需要按最小权限配置。云效文档说明，使用个人访问令牌调用 API 时，只能调用有对应权限点的接口；创建令牌时也建议按最小化原则选择权限。
+`yunxiao auth login` 使用的云效身份需要按最小权限配置。凭据由 `yunxiao` CLI 管理，不会传入 `yx-llm` 进程。
 
 只读使用建议勾选：
 
@@ -77,41 +112,41 @@ default_repo = "platform/order-service"
 
 ## 命令
 
-检查本地配置和可选远端连通性：
+检查 CLI、活动登录和可选远端连通性：
 
 ```bash
-yx-llm doctor --repo platform/order-service --mr 128
+yx-llm doctor --repo org-1/platform/order-service --mr 128
 ```
 
 渲染 MR 上下文：
 
 ```bash
-yx-llm mr view 128 --repo platform/order-service
-yx-llm mr view 'https://codeup.example.com/platform/order-service/merge_request/128'
+yx-llm mr view 128 --repo org-1/platform/order-service
+yx-llm mr view 'https://codeup.example.com/org-1/platform/order-service/merge_request/128'
 ```
 
 加载评论、变更文件、检查结果和 diff review 上下文：
 
 ```bash
-yx-llm mr comments 128 --repo platform/order-service
-yx-llm mr files 128 --repo platform/order-service --page 1 --page-size 20
-yx-llm mr checks 128 --repo platform/order-service
-yx-llm mr diff-start 128 --repo platform/order-service --path src/orders/service.py
+yx-llm mr comments 128 --repo org-1/platform/order-service
+yx-llm mr files 128 --repo org-1/platform/order-service --page 1 --page-size 20
+yx-llm mr checks 128 --repo org-1/platform/order-service
+yx-llm mr diff-start 128 --repo org-1/platform/order-service --path src/orders/service.py
 ```
 
 发表评论和评审意见：
 
 ```bash
-yx-llm mr comment 128 --repo platform/order-service --body-file reply.md
-yx-llm mr review 128 --repo platform/order-service --opinion PASS --body-file review.md
-yx-llm mr review 128 --repo platform/order-service --opinion NOT_PASS --body '需要修改。'
+yx-llm mr comment 128 --repo org-1/platform/order-service --body-file reply.md
+yx-llm mr review 128 --repo org-1/platform/order-service --opinion PASS --body-file review.md
+yx-llm mr review 128 --repo org-1/platform/order-service --opinion NOT_PASS --body '需要修改。'
 ```
 
 行内评论必须使用 `mr diff-start` 输出的单行坐标和 patchset 标识：
 
 ```bash
 yx-llm mr review-comment 128 \
-  --repo platform/order-service \
+  --repo org-1/platform/order-service \
   --path src/orders/service.py \
   --line 90 \
   --patchset PS_SOURCE_8d91 \
@@ -127,22 +162,23 @@ yx-llm mr review-comment 128 \
 - 检查结果来源是最新 `MERGE_SOURCE` patchset commit 上的 Codeup commit status。
 - Flow 详情是尽力补充，只从 commit status `targetUrl` 或显式 pipeline IDs 加载。
 - 云效行内评论 API 暴露的是单个 `line_number`；一个请求不能锚定多行范围。
-- 令牌会被脱敏，不会出现在普通输出或诊断输出中。
+- `yunxiao` CLI 是必需的运行时依赖；`yx-llm` 不读取或显示其凭据。
+
+## 从旧配置迁移
+
+当前版本不再读取 `YUNXIAO_TOKEN`、`YUNXIAO_ORG_ID`、`YUNXIAO_ENDPOINT`、`YUNXIAO_DEFAULT_REPO`、当前目录的 `.yx-llm.toml`、`~/.config/yx-llm/config.toml`，也不使用 `yunxiao config` 中的默认 organization 或 repo。升级后请安装 `yunxiao` CLI，执行 `yunxiao auth login`，并把旧的裸 repository ID 或默认仓库调用改为 Codeup URL 或 `<organization>/<repository-id-or-full-path>`。
+
+如需回滚，请恢复到仍支持直接 OpenAPI 配置的上一版 `yx-llm`，再恢复旧环境变量或 TOML；当前版本不提供双路径开关。
 
 ## 可选真实环境冒烟测试
 
 默认测试使用 fixture，不需要真实云效账号。要用真实测试 MR 手动验证，可以执行：
 
 ```bash
-export YUNXIAO_ENDPOINT='https://devops.example.com'
-export YUNXIAO_ORG_ID='<organization-id>'
-export YUNXIAO_TOKEN='<personal-access-token>'
-export YX_LLM_SMOKE_REPO='platform/order-service'
-export YX_LLM_SMOKE_MR='128'
-
-yx-llm doctor --repo "$YX_LLM_SMOKE_REPO" --mr "$YX_LLM_SMOKE_MR"
-yx-llm mr view "$YX_LLM_SMOKE_MR" --repo "$YX_LLM_SMOKE_REPO"
-yx-llm mr diff-start "$YX_LLM_SMOKE_MR" --repo "$YX_LLM_SMOKE_REPO"
+yunxiao auth status --json active
+yx-llm doctor --repo org-1/platform/order-service --mr 128
+yx-llm mr view 128 --repo org-1/platform/order-service
+yx-llm mr diff-start 128 --repo org-1/platform/order-service
 ```
 
 验证行内评论时，请使用一次性测试 MR，并且只使用 `mr diff-start` 打印出的坐标。
