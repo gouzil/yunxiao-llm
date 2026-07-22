@@ -371,12 +371,22 @@ def _render_comment(comment: MrComment) -> list[str]:
     lines.extend(["", comment.content or "(empty)", ""])
     if comment.children:
         lines.append("Replies:")
-        for index, child in enumerate(comment.children, start=1):
-            lines.append(
-                f"{index}. {child.comment_biz_id} by {_author(child.author)} "
-                f"at {child.comment_time or '(unknown)'}"
-            )
-            lines.append(f"   {child.content}")
+        lines.extend(_render_replies(comment.children))
+    return lines
+
+
+def _render_replies(comments: list[MrComment], path: tuple[int, ...] = ()) -> list[str]:
+    lines: list[str] = []
+    for index, comment in enumerate(comments, start=1):
+        comment_path = (*path, index)
+        indent = "   " * len(path)
+        number = ".".join(str(part) for part in comment_path)
+        lines.append(
+            f"{indent}{number}. {comment.comment_biz_id} by {_author(comment.author)} "
+            f"at {comment.comment_time or '(unknown)'}"
+        )
+        lines.extend(f"{indent}   {line}" for line in comment.content.splitlines() or [""])
+        lines.extend(_render_replies(comment.children, comment_path))
     return lines
 
 

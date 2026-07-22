@@ -5,9 +5,50 @@ import subprocess
 from yx_llm import config
 from yx_llm.api import YunxiaoApiClient
 from yx_llm.models import GetChangeRequestRequest
-from yx_llm.normalization import first_added_line, flow_ids_from_url, normalize_changed_files
-from yx_llm.render import render_checks, render_diff_start, render_mr_view
+from yx_llm.normalization import (
+    first_added_line,
+    flow_ids_from_url,
+    normalize_changed_files,
+    normalize_comments,
+)
+from yx_llm.render import render_checks, render_comments, render_diff_start, render_mr_view
 from yx_llm.service import YunxiaoService
+
+NESTED_COMMENT_RESPONSE = {
+    "data": {
+        "comments": [
+            {
+                "comment_biz_id": "root-comment",
+                "comment_type": "GLOBAL_COMMENT",
+                "content": "Root comment",
+                "comment_time": "2026-07-22T10:00:00+08:00",
+                "author": {"username": "root-author"},
+                "child_comments_list": [
+                    {
+                        "comment_biz_id": "child-comment",
+                        "root_comment_biz_id": "root-comment",
+                        "parent_comment_biz_id": "root-comment",
+                        "comment_type": "GLOBAL_COMMENT",
+                        "content": "First-level reply",
+                        "comment_time": "2026-07-22T10:01:00+08:00",
+                        "author": {"username": "child-author"},
+                        "child_comments_list": [
+                            {
+                                "comment_biz_id": "grandchild-comment",
+                                "root_comment_biz_id": "root-comment",
+                                "parent_comment_biz_id": "child-comment",
+                                "comment_type": "GLOBAL_COMMENT",
+                                "content": "Second-level reply\n- follow-up detail",
+                                "comment_time": "2026-07-22T10:02:00+08:00",
+                                "author": {"username": "grandchild-author"},
+                            }
+                        ],
+                    }
+                ],
+            }
+        ]
+    }
+}
 
 
 def test_service_renders_mr_view_snapshot(fixture_json) -> None:
@@ -21,6 +62,64 @@ def test_service_renders_mr_view_snapshot(fixture_json) -> None:
     assert "[commit_status]" in text
     assert "2 more files hidden." in text or "1 more files hidden." in text
     assert "Start review: `yx-llm mr diff-start 128 --repo platform/order-service`" in text
+
+
+def test_child_comments_list_tree_is_normalized() -> None:
+    root = normalize_comments(NESTED_COMMENT_RESPONSE)[0]
+    child = root.children[0]
+    grandchild = child.children[0]
+
+    assert [root.comment_biz_id, child.comment_biz_id, grandchild.comment_biz_id] == [
+        "root-comment",
+        "child-comment",
+        "grandchild-comment",
+    ]
+    assert (child.root_comment_biz_id, child.parent_comment_biz_id) == (
+        "root-comment",
+        "root-comment",
+    )
+    assert (grandchild.root_comment_biz_id, grandchild.parent_comment_biz_id) == (
+        "root-comment",
+        "child-comment",
+    )
+
+
+def test_nested_comments_render_hierarchy(fixture_json) -> None:
+    service = YunxiaoService(
+        client=FakeClient(fixture_json, comment_response=NESTED_COMMENT_RESPONSE)
+    )
+
+    text = render_comments(
+        service.comments(
+            "128",
+            repo="platform/order-service",
+            comment="grandchild-comment",
+        )
+    )
+    lines = text.splitlines()
+
+    assert "comment: grandchild-comment" in text
+    assert "### root-comment" in text
+    assert "1. child-comment by child-author" in text
+    assert "   1.1. grandchild-comment by grandchild-author" in text
+    assert "   First-level reply" in lines
+    assert "      Second-level reply" in lines
+    assert "      - follow-up detail" in lines
+
+
+def test_nested_comments_render_as_timeline_events(fixture_json) -> None:
+    service = YunxiaoService(
+        client=FakeClient(fixture_json, comment_response=NESTED_COMMENT_RESPONSE)
+    )
+
+    output = service.view("128", repo="platform/order-service", page_size=2)
+    comment_ids = [event.source_id for event in output.timeline.shown if event.source == "comment"]
+    text = render_mr_view(output, show={"timeline"})
+
+    assert comment_ids == ["root-comment", "child-comment", "grandchild-comment"]
+    for comment_id in comment_ids:
+        assert f"comment: {comment_id}" in text
+        assert f"--comment {comment_id}`" in text
 
 
 def test_doctor_reports_cli_context_and_remote_probe(fixture_json, monkeypatch) -> None:
@@ -118,9 +217,16 @@ def test_service_does_not_reuse_organization_between_requests(fixture_json, monk
 
 
 class FakeClient(YunxiaoApiClient):
-    def __init__(self, fixture_json, *, statuses: str = "statuses.json") -> None:
+    def __init__(
+        self,
+        fixture_json,
+        *,
+        statuses: str = "statuses.json",
+        comment_response: dict | None = None,
+    ) -> None:
         self.fixture_json = fixture_json
         self.statuses = statuses
+        self.comment_response = comment_response
         self.organizations: list[str] = []
 
     def close(self) -> None:
@@ -134,7 +240,7 @@ class FakeClient(YunxiaoApiClient):
         return self.fixture_json("patchsets.json")
 
     def list_merge_request_comments(self, req):
-        return self.fixture_json("comments.json")
+        return self.comment_response or self.fixture_json("comments.json")
 
     def get_change_request_tree(self, req):
         return self.fixture_json("change_tree.json")
