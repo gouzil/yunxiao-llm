@@ -310,7 +310,10 @@ def build_timeline(
                 source_id=patchset.patchset_biz_id,
             )
         )
-    for comment in comments:
+    pending_comments = list(reversed(comments))
+    while pending_comments:
+        comment = pending_comments.pop()
+        pending_comments.extend(reversed(comment.children))
         body_preview = _preview(comment.content, body_limit)
         hidden: Literal["large_body"] | None = (
             "large_body" if len(comment.content) > body_limit else None
@@ -386,7 +389,10 @@ def _normalize_comment(item: Any) -> MrComment:
         Literal["OPENED", "DRAFT"] | None,
         raw_state if raw_state in {"OPENED", "DRAFT"} else None,
     )
-    children = [_normalize_comment(child) for child in _as_list(pick(item, "children", "replies"))]
+    children = [
+        _normalize_comment(child)
+        for child in _as_list(pick(item, "children", "replies", "childCommentsList"))
+    ]
     return MrComment(
         comment_biz_id=_to_str(pick(item, "commentBizId", "id", "bizId", default="unknown"))
         or "unknown",
