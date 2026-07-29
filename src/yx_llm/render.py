@@ -202,7 +202,8 @@ def render_diff_start(output: MrDiffStartOutput) -> str:
     for index, file in enumerate(output.files, start=1):
         lines.append(f"### {file.new_path} hunk {index}")
         if file.commentable:
-            lines.append(f"RIGHT commentable lines: {file.commentable.line_number}")
+            numbers = ", ".join(str(line) for line in file.commentable.line_numbers)
+            lines.append(f"RIGHT commentable lines: {numbers}")
         if file.diff:
             lines.extend(["", "```diff", file.diff.rstrip(), "```"])
         else:
@@ -210,7 +211,8 @@ def render_diff_start(output: MrDiffStartOutput) -> str:
     lines.extend(["", "## Commentable Lines"])
     commentables = [file.commentable for file in output.files if file.commentable]
     if commentables:
-        lines.extend(f"- RIGHT {item.line_number}: {item.file_path}" for item in commentables)
+        for item in commentables:
+            lines.extend(f"- RIGHT {line}: {item.file_path}" for line in item.line_numbers)
     else:
         lines.append("- no verified commentable lines found")
     lines.extend(["", "## Actions"])

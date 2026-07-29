@@ -285,7 +285,7 @@ class YunxiaoService:
     ) -> MrDiffStartOutput:
         del hunks, context_lines
         ref = resolve_mr_ref(subject, repo=repo, command="yx-llm mr diff-start")
-        _, base_patchset, head_patchset = self._patchset_context(ref)
+        patchsets, base_patchset, head_patchset = self._patchset_context(ref)
         from_id = from_patchset or (base_patchset.patchset_biz_id if base_patchset else None)
         to_id = to_patchset or (head_patchset.patchset_biz_id if head_patchset else None)
         if not from_id or not to_id:
@@ -295,15 +295,26 @@ class YunxiaoService:
                 command="yx-llm mr diff-start",
                 target=CommandTarget(repo=ref.repo.display, local_id=ref.local_id),
             )
+        from_commit = next(
+            (item.commit_id for item in patchsets if item.patchset_biz_id == from_id), None
+        )
+        to_commit = next(
+            (item.commit_id for item in patchsets if item.patchset_biz_id == to_id), None
+        )
+        if not from_commit or not to_commit:
+            raise YxLlmError(
+                "cannot determine commit context for diff",
+                category="validation",
+                command="yx-llm mr diff-start",
+                target=CommandTarget(repo=ref.repo.display, local_id=ref.local_id),
+            )
         files = self._changed_files_by_ids(ref, from_id, to_id)
         compare = self.client.get_compare(
             GetCompareRequest(
                 organization_id=ref.organization_id,
                 repository_id=ref.repo.repository_id,
-                from_ref=from_id,
-                to_ref=to_id,
-                source_type="patchset",
-                target_type="patchset",
+                from_ref=from_commit,
+                to_ref=to_commit,
             )
         )
         diff_files = normalize_diff_files(
@@ -329,7 +340,7 @@ class YunxiaoService:
                 comment_inline=[
                     "yx-llm mr review-comment "
                     f"{ref.local_id} --repo {ref.repo.display} --path {file.commentable.file_path} "
-                    f"--line {file.commentable.line_number} "
+                    f"--line {file.commentable.line_numbers[0]} "
                     f"--patchset {file.commentable.patchset_biz_id} "
                     f"--from-patchset {file.commentable.from_patchset_biz_id} "
                     f"--to-patchset {file.commentable.to_patchset_biz_id} --body '<comment_body>'"
