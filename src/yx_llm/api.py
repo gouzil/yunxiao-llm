@@ -134,6 +134,7 @@ class YunxiaoApiClient:
             f"/changeRequests/{req.local_id}/comments"
         )
         body = dump_request(req, exclude={"organization_id", "repository_id", "local_id"})
+        body["resolved"] = bool(req.resolved)
         return self._request("POST", path, json_body=body)
 
     def review_change_request(self, req: ReviewChangeRequestRequest) -> Any:

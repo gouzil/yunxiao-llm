@@ -80,7 +80,7 @@ Use plain `view` for the first pass:
 
 ```bash
 yunxiao llm mr view 128 --repo org-1/platform/order-service
-yunxiao llm mr view 'https://codeup.example.com/org-1/platform/order-service/merge_request/128'
+yunxiao llm mr view 'https://codeup.example.com/org-1/platform/order-service/change/128'
 ```
 
 Use narrower reads when needed:
@@ -100,7 +100,6 @@ Use `diff-start` before making line-specific review claims or writing inline com
 ```bash
 yunxiao llm mr diff-start 128 --repo org-1/platform/order-service
 yunxiao llm mr diff-start 128 --repo org-1/platform/order-service --path src/orders/service.py
-yunxiao llm mr diff-start 128 --repo org-1/platform/order-service --path src/orders/service.py --hunks 2-4 --context-lines 3
 ```
 
 For line comments, copy the exact file path, single line number, and patchset identifiers from `diff-start` output.
@@ -191,11 +190,10 @@ yunxiao llm mr checks 128 --repo org-1/platform/order-service
 yunxiao llm mr diff-start 128 --repo org-1/platform/order-service
 ```
 
-2. For large MRs, narrow by file or hunk instead of guessing:
+2. For large MRs, narrow by file instead of guessing:
 
 ```bash
 yunxiao llm mr diff-start 128 --repo org-1/platform/order-service --path src/orders/service.py
-yunxiao llm mr diff-start 128 --repo org-1/platform/order-service --path src/orders/service.py --hunks 1-3
 ```
 
 3. Before writing a new inline comment, check existing comments for the same file or topic:
@@ -219,7 +217,9 @@ Use global comments for broad status or discussion:
 yunxiao llm mr comment 128 --repo org-1/platform/order-service --body-file /tmp/yunxiao-reply.md
 ```
 
-Use inline comments only with coordinates from `mr diff-start`:
+Immediately before posting an inline comment, rerun `mr diff-start` for the target path. Use only the line and patchset coordinates from that fresh output; if the head changed, re-check the target line before posting.
+
+Use inline comments only with those fresh coordinates:
 
 ```bash
 yunxiao llm mr review-comment 128 \
@@ -231,6 +231,16 @@ yunxiao llm mr review-comment 128 \
   --to-patchset PS_SOURCE_8d91 \
   --body-file /tmp/yunxiao-inline.md
 ```
+
+After any comment command succeeds, copy the `comment:` ID from its output and read the comment back:
+
+```bash
+yunxiao llm mr comments 128 \
+  --repo org-1/platform/order-service \
+  --comment <comment_biz_id>
+```
+
+Confirm the returned type, path and line for inline comments, state, and resolved value match the intended comment before reporting it as posted.
 
 Submit one clear review opinion when the conclusion is known:
 

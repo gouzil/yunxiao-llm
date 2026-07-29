@@ -43,15 +43,23 @@ def test_parse_repository_address_requires_both_parts(selector: str) -> None:
     assert exc.value.category == "selector"
 
 
-def test_parse_codeup_mr_url() -> None:
+@pytest.mark.parametrize("marker", ["merge_request", "change"])
+def test_parse_codeup_mr_url(marker: str) -> None:
     parsed = parse_repo_selector(
-        "https://codeup.example.com/company/platform/order-service/merge_request/128"
+        f"https://codeup.example.com/company/platform/order-service/{marker}/128"
     )
 
     assert parsed.organization_id == "company"
     assert parsed.repo.display == "company/platform/order-service"
     assert parsed.repo.repository_id == "platform%2Forder-service"
     assert parsed.local_id == 128
+
+
+def test_parse_codeup_repo_url_preserves_change_path_segment() -> None:
+    parsed = parse_repo_selector("https://codeup.example.com/company/platform/change")
+
+    assert parsed.repo.display == "company/platform/change"
+    assert parsed.local_id is None
 
 
 def test_resolve_local_id_requires_explicit_repo() -> None:
