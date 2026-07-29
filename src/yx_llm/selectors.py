@@ -6,7 +6,7 @@ from urllib.parse import quote, unquote, urlparse
 from .errors import YxLlmError
 from .models import CommandTarget, NormalizedMrRef, NormalizedRepo
 
-MR_MARKERS = {"merge_request", "merge_requests", "merge-request", "merge-requests"}
+MR_MARKERS = {"change", "merge_request", "merge_requests", "merge-request", "merge-requests"}
 
 
 @dataclass(frozen=True)
@@ -26,10 +26,9 @@ def parse_repo_selector(value: str) -> ParsedRepo:
         local_id: int | None = None
         repo_segments = segments
         for index, part in enumerate(segments):
-            if part in MR_MARKERS:
+            if part in MR_MARKERS and index + 1 < len(segments) and segments[index + 1].isdigit():
                 repo_segments = segments[:index]
-                if index + 1 < len(segments) and segments[index + 1].isdigit():
-                    local_id = int(segments[index + 1])
+                local_id = int(segments[index + 1])
                 break
         if len(repo_segments) < 2:
             raise YxLlmError(

@@ -122,7 +122,7 @@ yx-llm doctor --repo org-1/platform/order-service --mr 128
 
 ```bash
 yx-llm mr view 128 --repo org-1/platform/order-service
-yx-llm mr view 'https://codeup.example.com/org-1/platform/order-service/merge_request/128'
+yx-llm mr view 'https://codeup.example.com/org-1/platform/order-service/change/128'
 ```
 
 加载评论、变更文件、检查结果和 diff review 上下文：

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import subprocess
 from collections.abc import Callable
 from typing import Any
@@ -75,6 +76,28 @@ def test_api_client_serializes_query_body_and_unwraps_data(monkeypatch) -> None:
             "--plain",
         ],
     ]
+
+
+def test_create_comment_sends_unresolved_by_default(monkeypatch) -> None:
+    calls: list[list[str]] = []
+
+    def run(argv, **kwargs):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "{}", "")
+
+    monkeypatch.setattr(config.subprocess, "run", run)
+
+    YunxiaoApiClient().create_change_request_comment(
+        CreateChangeRequestCommentRequest(
+            organization_id="org-1",
+            repository_id="7123450",
+            local_id=128,
+            comment_type="INLINE_COMMENT",
+            content="needs a fix",
+        )
+    )
+
+    assert json.loads(calls[0][-1])["resolved"] is False
 
 
 def test_api_client_resolves_nested_repository_path_to_id(monkeypatch) -> None:
