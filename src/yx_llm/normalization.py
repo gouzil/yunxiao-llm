@@ -212,15 +212,15 @@ def normalize_diff_files(
         if path_filter and changed.new_path != path_filter and changed.old_path != path_filter:
             continue
         diff = _to_str(pick(item, "diff", "patch", "content", "text"))
-        line = first_added_line(diff)
+        line_numbers = right_side_lines(diff)
         commentable = None
-        if line is not None:
+        if line_numbers:
             commentable = DiffCommentable(
                 from_patchset_biz_id=from_patchset_biz_id,
                 to_patchset_biz_id=to_patchset_biz_id,
                 patchset_biz_id=to_patchset_biz_id,
                 file_path=changed.new_path,
-                line_number=line,
+                line_numbers=line_numbers,
             )
         files.append(
             DiffFile(
@@ -349,25 +349,33 @@ def build_timeline(
     ]
 
 
-def first_added_line(diff: str | None) -> int | None:
+def right_side_lines(diff: str | None) -> list[int]:
     if not diff:
-        return None
+        return []
+    line_numbers: list[int] = []
     current_new_line: int | None = None
     for line in diff.splitlines():
         if line.startswith("@@"):
-            match = re.search(r"\+(\d+)", line)
-            current_new_line = int(match.group(1)) if match else None
+            match = re.fullmatch(
+                r"@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@(?: .*)?",
+                line,
+            )
+            if match is None:
+                return []
+            current_new_line = int(match.group(1))
             continue
         if current_new_line is None:
             continue
-        if line.startswith("+++") or line.startswith("---"):
+        if line == r"\ No newline at end of file":
             continue
-        if line.startswith("+"):
-            return current_new_line
         if line.startswith("-"):
             continue
-        current_new_line += 1
-    return None
+        if line.startswith(("+", " ")) and current_new_line > 0:
+            line_numbers.append(current_new_line)
+            current_new_line += 1
+            continue
+        return []
+    return line_numbers
 
 
 def _normalize_comment(item: Any) -> MrComment:

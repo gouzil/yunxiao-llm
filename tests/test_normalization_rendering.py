@@ -6,10 +6,11 @@ from yx_llm import config
 from yx_llm.api import YunxiaoApiClient
 from yx_llm.models import GetChangeRequestRequest
 from yx_llm.normalization import (
-    first_added_line,
     flow_ids_from_url,
     normalize_changed_files,
     normalize_comments,
+    normalize_diff_files,
+    right_side_lines,
 )
 from yx_llm.render import render_checks, render_comments, render_diff_start, render_mr_view
 from yx_llm.service import YunxiaoService
@@ -141,15 +142,55 @@ def test_doctor_reports_cli_context_and_remote_probe(fixture_json, monkeypatch) 
     ]
 
 
-def test_diff_start_marks_single_commentable_line(fixture_json) -> None:
+def test_diff_start_renders_all_right_side_lines(fixture_json) -> None:
     service = YunxiaoService(client=FakeClient(fixture_json))
 
     output = service.diff_start("128", repo="platform/order-service", path="src/orders/service.py")
     text = render_diff_start(output)
 
-    assert "--line 85" in text
+    assert "--line 84" in text
     assert "--patchset PS_SOURCE_8d91" in text
+    assert "RIGHT commentable lines: 84, 85, 86, 87, 88, 89, 90, 91, 92" in text
+    assert "- RIGHT 92: src/orders/service.py" in text
     assert "## Commentable Lines" in text
+
+
+def test_diff_start_compares_patchset_commit_ids(fixture_json) -> None:
+    client = FakeClient(fixture_json)
+    service = YunxiaoService(client=client)
+
+    service.diff_start("128", repo="platform/order-service")
+
+    request = client.compare_requests[0]
+    assert (
+        request.from_ref,
+        request.to_ref,
+        request.source_type,
+        request.target_type,
+    ) == (
+        "7a10c0ffee",
+        "8d91c7b9e9c24d3f8a1f4c0a62d0f8fd8c0a51a2",
+        None,
+        None,
+    )
+
+
+def test_diff_start_maps_explicit_patchsets_to_their_commits(fixture_json) -> None:
+    client = FakeClient(fixture_json)
+    service = YunxiaoService(client=client)
+
+    service.diff_start(
+        "128",
+        repo="platform/order-service",
+        from_patchset="PS_SOURCE_8d91",
+        to_patchset="PS_TARGET_7a10",
+    )
+
+    request = client.compare_requests[0]
+    assert (request.from_ref, request.to_ref) == (
+        "8d91c7b9e9c24d3f8a1f4c0a62d0f8fd8c0a51a2",
+        "7a10c0ffee",
+    )
 
 
 def test_checks_without_commit_status_still_renders(fixture_json) -> None:
@@ -174,10 +215,47 @@ def test_flow_target_url_parser() -> None:
     assert flow_ids_from_url(None) is None
 
 
-def test_first_added_line_from_unified_diff() -> None:
+def test_right_side_lines_from_unified_diff() -> None:
     diff = "@@ -1,2 +10,3 @@\n old\n+new\n more"
 
-    assert first_added_line(diff) == 11
+    assert right_side_lines(diff) == [10, 11, 12]
+
+
+def test_diff_commentable_includes_new_side_context_lines() -> None:
+    files = normalize_diff_files(
+        {
+            "diffs": [
+                {
+                    "newPath": "schedule/clawbot_schedule.py",
+                    "diff": "@@ -768,4 +768,4 @@\n before\n-old\n+new\n target\n after",
+                }
+            ]
+        },
+        changed_files=[],
+        from_patchset_biz_id="base",
+        to_patchset_biz_id="head",
+    )
+
+    assert files[0].commentable is not None
+    assert files[0].commentable.line_numbers == [768, 769, 770, 771]
+
+
+def test_diff_commentable_fails_closed_on_malformed_hunk() -> None:
+    files = normalize_diff_files(
+        {
+            "diffs": [
+                {
+                    "newPath": "broken.py",
+                    "diff": "@@ -1 +1 @@\n+new\nmalformed",
+                }
+            ]
+        },
+        changed_files=[],
+        from_patchset_biz_id="base",
+        to_patchset_biz_id="head",
+    )
+
+    assert files[0].commentable is None
 
 
 def test_changed_tree_items_are_normalized() -> None:
@@ -228,6 +306,7 @@ class FakeClient(YunxiaoApiClient):
         self.statuses = statuses
         self.comment_response = comment_response
         self.organizations: list[str] = []
+        self.compare_requests: list = []
 
     def close(self) -> None:
         pass
@@ -246,6 +325,7 @@ class FakeClient(YunxiaoApiClient):
         return self.fixture_json("change_tree.json")
 
     def get_compare(self, req):
+        self.compare_requests.append(req)
         return self.fixture_json("compare.json")
 
     def list_commit_statuses(self, req):

@@ -168,7 +168,7 @@ class DiffCommentable(YxBaseModel):
     to_patchset_biz_id: str
     patchset_biz_id: str
     file_path: str
-    line_number: int
+    line_numbers: list[int]
 
 
 class DiffFile(ChangedFile):
