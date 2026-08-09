@@ -31,6 +31,7 @@ yunxiao llm --help
 ```bash
 yunxiao llm doctor --repo org-1/platform/order-service --mr 128
 yunxiao llm mr view 128 --repo org-1/platform/order-service
+yunxiao llm mr snapshot 128 --repo org-1/platform/order-service --json
 ```
 
 需要仓库上下文时仍须传入 Codeup URL 或
@@ -87,9 +88,9 @@ organization 或默认仓库。`yx-llm doctor` 会检查 CLI 和活动登录，�
 
 | CLI 能力 | 云效产品 | 资源 | 权限 |
 | --- | --- | --- | --- |
-| `doctor --repo --mr`、`mr view`、`mr comments`、`mr files` | 代码管理 | 合并请求 | 只读 |
+| `doctor --repo --mr`、`mr view`、`mr snapshot`、`mr comments`、`mr files` | 代码管理 | 合并请求 | 只读 |
 | `mr diff-start` | 代码管理 | 代码比较 | 只读 |
-| `mr view` / `mr checks` 的检查摘要 | 代码管理 | 提交状态 | 只读 |
+| `mr view` / `mr snapshot` / `mr checks` 的检查摘要 | 代码管理 | 提交状态 | 只读 |
 | Flow 详情增强，可选 | 流水线 | 流水线运行实例 | 只读 |
 
 如果需要发表评论、行内评论或提交评审意见，额外需要：
@@ -123,6 +124,14 @@ yx-llm doctor --repo org-1/platform/order-service --mr 128
 ```bash
 yx-llm mr view 128 --repo org-1/platform/order-service
 yx-llm mr view 'https://codeup.example.com/org-1/platform/order-service/change/128'
+```
+
+一次读取 MR 概览、patchsets、完整评论、变更文件和检查结果。默认输出纯文本；
+机器消费时显式使用 `--json`：
+
+```bash
+yx-llm mr snapshot 128 --repo org-1/platform/order-service
+yx-llm mr snapshot 128 --repo org-1/platform/order-service --json
 ```
 
 加载评论、变更文件、检查结果和 diff review 上下文：

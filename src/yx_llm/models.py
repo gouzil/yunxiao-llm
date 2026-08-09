@@ -240,6 +240,17 @@ class MrViewOutput(YxBaseModel):
     actions: list[str] = Field(default_factory=list)
 
 
+class MrSnapshotOutput(YxBaseModel):
+    version: Literal[1] = 1
+    overview: MrOverview
+    patchsets: list[PatchSet] = Field(default_factory=list)
+    base_patchset: PatchSet | None = None
+    head_patchset: PatchSet | None = None
+    comments: list[MrComment] = Field(default_factory=list)
+    files: list[ChangedFile] = Field(default_factory=list)
+    checks: list[CheckItem] = Field(default_factory=list)
+
+
 class MrCommentsOutput(YxBaseModel):
     ref: NormalizedMrRef
     comments: list[MrComment] = Field(default_factory=list)

@@ -13,6 +13,7 @@ from .models import (
     DiffStartCommands,
     DoctorOutput,
     DoctorProbe,
+    FlowRunDetail,
     GetChangeRequestRequest,
     GetChangeRequestTreeRequest,
     GetCompareRequest,
@@ -27,6 +28,7 @@ from .models import (
     MrFilesOutput,
     MrReviewCommentOutput,
     MrReviewOutput,
+    MrSnapshotOutput,
     MrViewChecks,
     MrViewFiles,
     MrViewFrontmatter,
@@ -119,34 +121,20 @@ class YunxiaoService:
         flow_pipeline_id: str | None = None,
         flow_run_id: str | None = None,
     ) -> MrViewOutput:
-        ref = resolve_mr_ref(subject, repo=repo, command="yx-llm mr view")
-        overview = normalize_overview(
-            self.client.get_change_request(
-                GetChangeRequestRequest(
-                    organization_id=ref.organization_id,
-                    repository_id=ref.repo.repository_id,
-                    local_id=ref.local_id,
-                )
-            ),
-            ref,
-        )
-        patchsets, base_patchset, head_patchset = self._patchset_context(ref)
-        comments = normalize_comments(
-            self.client.list_merge_request_comments(
-                ListMergeRequestCommentsRequest(
-                    organization_id=ref.organization_id,
-                    repository_id=ref.repo.repository_id,
-                    local_id=ref.local_id,
-                )
-            )
-        )
-        files = self._changed_files(ref, base_patchset, head_patchset)
-        checks = self._checks_for_head(
-            ref,
-            head_patchset,
+        snapshot = self._snapshot(
+            subject,
+            repo=repo,
+            command="yx-llm mr view",
             flow_pipeline_id=flow_pipeline_id,
             flow_run_id=flow_run_id,
         )
+        overview = snapshot.overview
+        ref = overview.ref
+        patchsets = snapshot.patchsets
+        head_patchset = snapshot.head_patchset
+        comments = snapshot.comments
+        files = snapshot.files
+        checks = snapshot.checks
         shown_files = files[:page_size]
         timeline = build_timeline(ref=ref, patchsets=patchsets, comments=comments, checks=checks)
         actions = self._actions(ref)
@@ -190,6 +178,56 @@ class YunxiaoService:
                 flow_enrichment=_flow_enrichment(checks, flow_pipeline_id, flow_run_id),
             ),
             actions=actions,
+        )
+
+    def snapshot(self, subject: str, *, repo: str | None) -> MrSnapshotOutput:
+        return self._snapshot(subject, repo=repo, command="yx-llm mr snapshot")
+
+    def _snapshot(
+        self,
+        subject: str,
+        *,
+        repo: str | None,
+        command: str,
+        flow_pipeline_id: str | None = None,
+        flow_run_id: str | None = None,
+    ) -> MrSnapshotOutput:
+        ref = resolve_mr_ref(subject, repo=repo, command=command)
+        overview = normalize_overview(
+            self.client.get_change_request(
+                GetChangeRequestRequest(
+                    organization_id=ref.organization_id,
+                    repository_id=ref.repo.repository_id,
+                    local_id=ref.local_id,
+                )
+            ),
+            ref,
+        )
+        patchsets, base_patchset, head_patchset = self._patchset_context(ref)
+        comments = normalize_comments(
+            self.client.list_merge_request_comments(
+                ListMergeRequestCommentsRequest(
+                    organization_id=ref.organization_id,
+                    repository_id=ref.repo.repository_id,
+                    local_id=ref.local_id,
+                )
+            )
+        )
+        files = self._changed_files(ref, base_patchset, head_patchset)
+        checks = self._checks_for_head(
+            ref,
+            head_patchset,
+            flow_pipeline_id=flow_pipeline_id,
+            flow_run_id=flow_run_id,
+        )
+        return MrSnapshotOutput(
+            overview=overview,
+            patchsets=patchsets,
+            base_patchset=base_patchset,
+            head_patchset=head_patchset,
+            comments=comments,
+            files=files,
+            checks=checks,
         )
 
     def comments(
@@ -538,16 +576,26 @@ class YunxiaoService:
     ) -> list[CheckItem]:
         if not head_patchset or not head_patchset.commit_id:
             return []
-        checks = normalize_check_items(
-            self.client.list_commit_statuses(
-                ListCommitStatusesRequest(
-                    organization_id=ref.organization_id,
-                    repository_id=ref.repo.repository_id,
-                    sha=head_patchset.commit_id,
-                )
-            ),
-            sha=head_patchset.commit_id,
-        )
+        checks: list[CheckItem] = []
+        per_page = 100
+        page = 1
+        while True:
+            page_checks = normalize_check_items(
+                self.client.list_commit_statuses(
+                    ListCommitStatusesRequest(
+                        organization_id=ref.organization_id,
+                        repository_id=ref.repo.repository_id,
+                        sha=head_patchset.commit_id,
+                        page=page,
+                        per_page=per_page,
+                    )
+                ),
+                sha=head_patchset.commit_id,
+            )
+            checks.extend(page_checks)
+            if len(page_checks) < per_page:
+                break
+            page += 1
         self._enrich_flow(
             checks,
             organization_id=ref.organization_id,
@@ -565,23 +613,28 @@ class YunxiaoService:
         flow_run_id: str | None,
     ) -> None:
         explicit = (flow_pipeline_id, flow_run_id) if flow_pipeline_id and flow_run_id else None
+        flow_by_ids: dict[tuple[str, str], FlowRunDetail | None] = {}
         for index, check in enumerate(checks):
             ids = explicit or flow_ids_from_url(check.target_url)
             if not ids:
                 continue
-            try:
-                flow = normalize_flow_run(
-                    self.client.get_pipeline_run(
-                        GetPipelineRunRequest(
-                            organization_id=organization_id,
-                            pipeline_id=ids[0],
-                            pipeline_run_id=ids[1],
-                        )
-                    ),
-                    pipeline_id=ids[0],
-                    pipeline_run_id=ids[1],
-                )
-            except YxLlmError:
+            if ids not in flow_by_ids:
+                try:
+                    flow_by_ids[ids] = normalize_flow_run(
+                        self.client.get_pipeline_run(
+                            GetPipelineRunRequest(
+                                organization_id=organization_id,
+                                pipeline_id=ids[0],
+                                pipeline_run_id=ids[1],
+                            )
+                        ),
+                        pipeline_id=ids[0],
+                        pipeline_run_id=ids[1],
+                    )
+                except YxLlmError:
+                    flow_by_ids[ids] = None
+            flow = flow_by_ids[ids]
+            if flow is None:
                 continue
             checks[index] = check.model_copy(update={"flow": flow})
 
