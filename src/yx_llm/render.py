@@ -17,6 +17,7 @@ from .models import (
     MrFilesOutput,
     MrReviewCommentOutput,
     MrReviewOutput,
+    MrSnapshotOutput,
     MrViewOutput,
 )
 
@@ -137,6 +138,72 @@ def render_mr_view(output: MrViewOutput, *, show: set[str] | None = None) -> str
     if "actions" in sections:
         lines.extend(["", "## Actions"])
         lines.extend(f"- {action}" for action in output.actions)
+    return "\n".join(lines)
+
+
+def render_snapshot(output: MrSnapshotOutput) -> str:
+    overview = output.overview
+    lines = _frontmatter(
+        {
+            "snapshot_version": output.version,
+            "mr": overview.ref.local_id,
+            "repo": overview.ref.repo.display,
+            "title": overview.title,
+            "url": overview.web_url,
+            "state": overview.status,
+            "source_branch": overview.source_branch,
+            "target_branch": overview.target_branch,
+            "author": _author(overview.author),
+            "created_at": overview.created_at,
+            "updated_at": overview.updated_at,
+            "head_patchset": (
+                output.head_patchset.patchset_biz_id if output.head_patchset else None
+            ),
+            "head_commit": output.head_patchset.commit_id if output.head_patchset else None,
+        }
+    )
+    lines.extend(["", "## Description", overview.description or "(empty)"])
+    lines.extend(
+        [
+            "",
+            "## Current Status",
+            f"- changed_files: {_none(overview.changed_files)}",
+            f"- additions: {_none(overview.total_add_lines)}",
+            f"- deletions: {_none(overview.total_del_lines)}",
+            f"- comments: {_none(overview.total_comments)}",
+            f"- unresolved_comments: {_none(overview.unresolved_comments)}",
+            f"- conflict_check_status: {_none(overview.conflict_check_status)}",
+            f"- ahead: {_none(overview.ahead)}",
+            f"- behind: {_none(overview.behind)}",
+            "- reviewers:",
+        ]
+    )
+    if overview.reviewers:
+        for reviewer in overview.reviewers:
+            status = reviewer.review_opinion_status or "pending"
+            suffix = f" at {reviewer.review_time}" if reviewer.review_time else ""
+            lines.append(f"  - {reviewer.display_name}: {status}{suffix}")
+    else:
+        lines.append("  - (none)")
+    lines.extend(["", "## Patchsets"])
+    if output.patchsets:
+        lines.extend(
+            f"- {item.patchset_biz_id}: {item.related_merge_item_type or '(unknown)'} "
+            f"{item.commit_id or '(unknown)'}"
+            for item in output.patchsets
+        )
+    else:
+        lines.append("(no patchsets found)")
+    lines.extend(["", "## Comments"])
+    if output.comments:
+        for comment in output.comments:
+            lines.extend(_render_comment(comment))
+    else:
+        lines.append("(no comments found)")
+    lines.extend(["", "## Changed Files"])
+    lines.extend(_render_file_list(output.files, verbose=True))
+    lines.extend(["", "## Checks"])
+    lines.extend(_render_checks(output.checks, include_sha=True))
     return "\n".join(lines)
 
 

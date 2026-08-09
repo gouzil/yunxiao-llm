@@ -19,6 +19,7 @@ from .render import (
     render_files,
     render_mr_view,
     render_review_output,
+    render_snapshot,
 )
 from .service import YunxiaoService
 
@@ -82,6 +83,31 @@ def view(
             flow_run_id=flow_run_id,
         )
         typer.echo(render_mr_view(output, show=parse_show(show)))
+    except YxLlmError as exc:
+        typer.echo(render_error(exc.to_command_error()), err=True)
+        raise typer.Exit(1) from exc
+    finally:
+        if service:
+            service.close()
+
+
+@mr_app.command()
+def snapshot(
+    subject: Annotated[str, typer.Argument(help="MR local ID or Codeup MR URL")],
+    repo: Annotated[str | None, typer.Option("--repo")] = None,
+    json_output: Annotated[
+        bool,
+        typer.Option("--json", help="Emit machine-readable JSON instead of text"),
+    ] = False,
+) -> None:
+    service = None
+    command = "yx-llm mr snapshot"
+    try:
+        service = build_service(command)
+        output = service.snapshot(subject, repo=repo)
+        typer.echo(
+            output.model_dump_json(exclude_none=True) if json_output else render_snapshot(output)
+        )
     except YxLlmError as exc:
         typer.echo(render_error(exc.to_command_error()), err=True)
         raise typer.Exit(1) from exc

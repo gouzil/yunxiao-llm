@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import json
 import subprocess
 
-from yx_llm import config
+from typer.testing import CliRunner
+
+from yx_llm import cli, config
 from yx_llm.api import YunxiaoApiClient
 from yx_llm.models import GetChangeRequestRequest
 from yx_llm.normalization import (
@@ -50,6 +53,7 @@ NESTED_COMMENT_RESPONSE = {
         ]
     }
 }
+runner = CliRunner()
 
 
 def test_service_renders_mr_view_snapshot(fixture_json) -> None:
@@ -63,6 +67,139 @@ def test_service_renders_mr_view_snapshot(fixture_json) -> None:
     assert "[commit_status]" in text
     assert "2 more files hidden." in text or "1 more files hidden." in text
     assert "Start review: `yx-llm mr diff-start 128 --repo platform/order-service`" in text
+
+
+def test_service_snapshot_fetches_each_resource_once(fixture_json) -> None:
+    client = FakeClient(fixture_json)
+    service = YunxiaoService(client=client)
+
+    output = service.snapshot("128", repo="platform/order-service")
+
+    assert output.version == 1
+    assert output.overview.ref.local_id == 128
+    assert [patchset.patchset_biz_id for patchset in output.patchsets] == [
+        "PS_TARGET_7a10",
+        "PS_SOURCE_8d91",
+    ]
+    assert output.head_patchset is not None
+    assert output.head_patchset.patchset_biz_id == "PS_SOURCE_8d91"
+    assert output.comments[0].comment_biz_id == "CRMC_9f4a21"
+    assert [file.new_path for file in output.files] == [
+        "src/orders/service.py",
+        "src/orders/idempotency.py",
+        "tests/test_order_submit.py",
+    ]
+    assert output.checks[0].context == "unit-test"
+    assert client.calls == [
+        "get_change_request",
+        "list_change_request_patchsets",
+        "list_merge_request_comments",
+        "get_change_request_tree",
+        "list_commit_statuses",
+        "get_pipeline_run",
+    ]
+
+
+def test_snapshot_reuses_flow_run_for_checks_with_same_target(fixture_json) -> None:
+    statuses = fixture_json("statuses.json")
+    duplicate = statuses["data"]["statuses"][0].copy()
+    duplicate["context"] = "lint"
+    statuses["data"]["statuses"].append(duplicate)
+    client = FakeClient(fixture_json, status_response=statuses)
+
+    output = YunxiaoService(client=client).snapshot("128", repo="platform/order-service")
+
+    assert [item.context for item in output.checks] == ["unit-test", "lint"]
+    assert all(item.flow is not None for item in output.checks)
+    assert client.calls.count("get_pipeline_run") == 1
+
+
+def test_snapshot_paginates_commit_statuses_at_api_limit(fixture_json) -> None:
+    status = fixture_json("statuses.json")["data"]["statuses"][0]
+    first_page = []
+    for index in range(100):
+        item = status.copy()
+        item["context"] = f"check-{index}"
+        item.pop("targetUrl")
+        first_page.append(item)
+    last = status.copy()
+    last["context"] = "check-100"
+    last.pop("targetUrl")
+
+    class PagedStatusClient(FakeClient):
+        def __init__(self) -> None:
+            super().__init__(fixture_json)
+            self.status_requests: list[tuple[int | None, int | None]] = []
+
+        def list_commit_statuses(self, req):
+            self.calls.append("list_commit_statuses")
+            self.status_requests.append((req.page, req.per_page))
+            statuses = first_page if (req.page or 1) == 1 else [last]
+            return {"data": {"statuses": statuses}}
+
+    client = PagedStatusClient()
+
+    output = YunxiaoService(client=client).snapshot("128", repo="platform/order-service")
+
+    assert len(output.checks) == 101
+    assert client.status_requests == [(1, 100), (2, 100)]
+
+
+def test_snapshot_cli_defaults_to_text(fixture_json, monkeypatch) -> None:
+    monkeypatch.setattr(
+        cli,
+        "build_service",
+        lambda command: YunxiaoService(client=FakeClient(fixture_json)),
+    )
+
+    result = runner.invoke(
+        cli.app,
+        ["mr", "snapshot", "128", "--repo", "platform/order-service"],
+    )
+
+    assert result.exit_code == 0
+    assert result.output.startswith("---\n")
+    assert "snapshot_version: 1" in result.output
+    assert "head_patchset: PS_SOURCE_8d91" in result.output
+    assert "## Current Status" in result.output
+    assert "- changed_files: 6" in result.output
+    assert "- additions: 148" in result.output
+    assert "- deletions: 37" in result.output
+    assert "- conflict_check_status: PASS" in result.output
+    assert "- bob: PASS at 2026-05-31T09:12:03+08:00" in result.output
+    assert "- carol: pending" in result.output
+    assert "## Comments" in result.output
+    assert "Idempotency key TTL should match the payment callback window." in result.output
+    assert "tests/test_order_submit.py" in result.output
+    assert "## Checks" in result.output
+    assert not result.output.lstrip().startswith("{")
+
+
+def test_snapshot_cli_outputs_json_when_requested(fixture_json, monkeypatch) -> None:
+    monkeypatch.setattr(
+        cli,
+        "build_service",
+        lambda command: YunxiaoService(client=FakeClient(fixture_json)),
+    )
+
+    result = runner.invoke(
+        cli.app,
+        ["mr", "snapshot", "128", "--repo", "platform/order-service", "--json"],
+    )
+
+    assert result.exit_code == 0
+    payload = json.loads(result.output)
+    assert payload["version"] == 1
+    assert payload["overview"]["ref"]["local_id"] == 128
+    assert payload["head_patchset"]["commit_id"] == ("8d91c7b9e9c24d3f8a1f4c0a62d0f8fd8c0a51a2")
+    assert payload["comments"][0]["comment_biz_id"] == "CRMC_9f4a21"
+    assert [item["new_path"] for item in payload["files"]] == [
+        "src/orders/service.py",
+        "src/orders/idempotency.py",
+        "tests/test_order_submit.py",
+    ]
+    assert payload["checks"][0]["context"] == "unit-test"
+    assert "fetched_at" not in result.output
 
 
 def test_child_comments_list_tree_is_normalized() -> None:
@@ -300,28 +437,35 @@ class FakeClient(YunxiaoApiClient):
         fixture_json,
         *,
         statuses: str = "statuses.json",
+        status_response: dict | None = None,
         comment_response: dict | None = None,
     ) -> None:
         self.fixture_json = fixture_json
         self.statuses = statuses
+        self.status_response = status_response
         self.comment_response = comment_response
         self.organizations: list[str] = []
         self.compare_requests: list = []
+        self.calls: list[str] = []
 
     def close(self) -> None:
         pass
 
     def get_change_request(self, req: GetChangeRequestRequest):
+        self.calls.append("get_change_request")
         self.organizations.append(req.organization_id)
         return self.fixture_json("mr_detail.json")
 
     def list_change_request_patchsets(self, req):
+        self.calls.append("list_change_request_patchsets")
         return self.fixture_json("patchsets.json")
 
     def list_merge_request_comments(self, req):
+        self.calls.append("list_merge_request_comments")
         return self.comment_response or self.fixture_json("comments.json")
 
     def get_change_request_tree(self, req):
+        self.calls.append("get_change_request_tree")
         return self.fixture_json("change_tree.json")
 
     def get_compare(self, req):
@@ -329,7 +473,9 @@ class FakeClient(YunxiaoApiClient):
         return self.fixture_json("compare.json")
 
     def list_commit_statuses(self, req):
-        return self.fixture_json(self.statuses)
+        self.calls.append("list_commit_statuses")
+        return self.status_response or self.fixture_json(self.statuses)
 
     def get_pipeline_run(self, req):
+        self.calls.append("get_pipeline_run")
         return self.fixture_json("flow_run.json")
