@@ -134,9 +134,7 @@ def normalize_overview(raw: Any, ref: NormalizedMrRef) -> MrOverview:
 
 def normalize_patchsets(raw: Any) -> list[PatchSet]:
     patchsets: list[PatchSet] = []
-    for index, item in enumerate(
-        extract_items(raw, "patchSets", "patchsets", "items", "list"), start=1
-    ):
+    for item in extract_items(raw, "patchSets", "patchsets", "items", "list"):
         if not isinstance(item, dict):
             continue
         patchset_id = _to_str(
@@ -153,12 +151,19 @@ def normalize_patchsets(raw: Any) -> list[PatchSet]:
                 ),
                 created_at=_to_str(pick(item, "createdAt", "createTime", "created_at")),
                 updated_at=_to_str(pick(item, "updatedAt", "updateTime", "updated_at")),
-                version=_to_int(
-                    pick(item, "version", "patchSetNo", "patchsetNo", default=index), none=True
-                ),
+                version=_to_int(pick(item, "version", "patchSetNo", "patchsetNo"), none=True),
             )
         )
-    return patchsets
+    return sorted(
+        patchsets,
+        key=lambda item: (
+            item.version is not None,
+            item.version if item.version is not None else -1,
+            item.created_at or item.updated_at or "",
+            item.patchset_biz_id,
+            item.model_dump_json(exclude_none=True),
+        ),
+    )
 
 
 def select_head_patchset(patchsets: list[PatchSet]) -> PatchSet | None:

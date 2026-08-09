@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import subprocess
+from copy import deepcopy
+from hashlib import sha256
 
 from typer.testing import CliRunner
 
@@ -84,20 +86,84 @@ def test_service_snapshot_fetches_each_resource_once(fixture_json) -> None:
     assert output.head_patchset is not None
     assert output.head_patchset.patchset_biz_id == "PS_SOURCE_8d91"
     assert output.comments[0].comment_biz_id == "CRMC_9f4a21"
-    assert [file.new_path for file in output.files] == [
-        "src/orders/service.py",
-        "src/orders/idempotency.py",
-        "tests/test_order_submit.py",
-    ]
+    assert "files" not in output.model_dump(exclude_none=True)
     assert output.checks[0].context == "unit-test"
     assert client.calls == [
         "get_change_request",
         "list_change_request_patchsets",
         "list_merge_request_comments",
-        "get_change_request_tree",
         "list_commit_statuses",
         "get_pipeline_run",
     ]
+
+
+def test_snapshot_digest_is_stable_when_api_arrays_are_reordered(fixture_json) -> None:
+    comments = fixture_json("comments.json")
+    comment = comments["data"]["comments"][0]
+    child = deepcopy(comment["children"][0])
+    child["commentBizId"] = "CRMC_second_child"
+    comment["children"].append(child)
+    second_comment = deepcopy(comment)
+    second_comment["commentBizId"] = "CRMC_second_root"
+    comments["data"]["comments"].append(second_comment)
+
+    statuses = fixture_json("statuses.json")
+    second_status = deepcopy(statuses["data"]["statuses"][0])
+    second_status["context"] = "lint"
+    statuses["data"]["statuses"].append(second_status)
+
+    class OrderedClient(FakeClient):
+        def __init__(self, *, reverse: bool) -> None:
+            super().__init__(
+                fixture_json,
+                comment_response=deepcopy(comments),
+                status_response=deepcopy(statuses),
+            )
+            self.reverse = reverse
+
+        def get_change_request(self, req):
+            response = super().get_change_request(req)
+            if self.reverse:
+                response["data"]["reviewers"].reverse()
+            return response
+
+        def list_change_request_patchsets(self, req):
+            response = super().list_change_request_patchsets(req)
+            source = deepcopy(response["data"]["items"][-1])
+            source.update(
+                patchSetBizId="PS_SOURCE_latest",
+                commitId="latest-source-commit",
+                createdAt="2026-05-31T09:45:10+08:00",
+            )
+            response["data"]["items"].append(source)
+            for item in response["data"]["items"]:
+                item.pop("version", None)
+            if self.reverse:
+                response["data"]["items"].reverse()
+            return response
+
+        def list_merge_request_comments(self, req):
+            response = super().list_merge_request_comments(req)
+            if self.reverse:
+                response["data"]["comments"].reverse()
+                for item in response["data"]["comments"]:
+                    item["children"].reverse()
+            return response
+
+        def list_commit_statuses(self, req):
+            response = super().list_commit_statuses(req)
+            if self.reverse:
+                response["data"]["statuses"].reverse()
+            return response
+
+    payloads = [
+        YunxiaoService(client=OrderedClient(reverse=reverse))
+        .snapshot("128", repo="platform/order-service")
+        .model_dump_json(exclude_none=True)
+        for reverse in (False, True)
+    ]
+
+    assert sha256(payloads[0].encode()).digest() == sha256(payloads[1].encode()).digest()
 
 
 def test_snapshot_reuses_flow_run_for_checks_with_same_target(fixture_json) -> None:
@@ -109,7 +175,7 @@ def test_snapshot_reuses_flow_run_for_checks_with_same_target(fixture_json) -> N
 
     output = YunxiaoService(client=client).snapshot("128", repo="platform/order-service")
 
-    assert [item.context for item in output.checks] == ["unit-test", "lint"]
+    assert [item.context for item in output.checks] == ["lint", "unit-test"]
     assert all(item.flow is not None for item in output.checks)
     assert client.calls.count("get_pipeline_run") == 1
 
@@ -170,7 +236,7 @@ def test_snapshot_cli_defaults_to_text(fixture_json, monkeypatch) -> None:
     assert "- carol: pending" in result.output
     assert "## Comments" in result.output
     assert "Idempotency key TTL should match the payment callback window." in result.output
-    assert "tests/test_order_submit.py" in result.output
+    assert "## Changed Files" not in result.output
     assert "## Checks" in result.output
     assert not result.output.lstrip().startswith("{")
 
@@ -193,11 +259,7 @@ def test_snapshot_cli_outputs_json_when_requested(fixture_json, monkeypatch) -> 
     assert payload["overview"]["ref"]["local_id"] == 128
     assert payload["head_patchset"]["commit_id"] == ("8d91c7b9e9c24d3f8a1f4c0a62d0f8fd8c0a51a2")
     assert payload["comments"][0]["comment_biz_id"] == "CRMC_9f4a21"
-    assert [item["new_path"] for item in payload["files"]] == [
-        "src/orders/service.py",
-        "src/orders/idempotency.py",
-        "tests/test_order_submit.py",
-    ]
+    assert "files" not in payload
     assert payload["checks"][0]["context"] == "unit-test"
     assert "fetched_at" not in result.output
 

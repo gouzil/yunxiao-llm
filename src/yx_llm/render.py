@@ -200,8 +200,6 @@ def render_snapshot(output: MrSnapshotOutput) -> str:
             lines.extend(_render_comment(comment))
     else:
         lines.append("(no comments found)")
-    lines.extend(["", "## Changed Files"])
-    lines.extend(_render_file_list(output.files, verbose=True))
     lines.extend(["", "## Checks"])
     lines.extend(_render_checks(output.checks, include_sha=True))
     return "\n".join(lines)
