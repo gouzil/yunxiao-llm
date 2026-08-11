@@ -126,7 +126,7 @@ yx-llm mr view 128 --repo org-1/platform/order-service
 yx-llm mr view 'https://codeup.example.com/org-1/platform/order-service/change/128'
 ```
 
-一次读取 MR 概览、patchsets、完整评论、变更文件和检查结果。默认输出纯文本；
+一次读取 MR 概览、patchsets、完整评论和检查结果，不查询变更文件树。默认输出纯文本；
 机器消费时显式使用 `--json`：
 
 ```bash

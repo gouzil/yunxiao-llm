@@ -22,6 +22,7 @@ from .models import (
     ListCommitStatusesRequest,
     ListMergeRequestCommentsRequest,
     MrChecksOutput,
+    MrComment,
     MrCommentOutput,
     MrCommentsOutput,
     MrDiffStartOutput,
@@ -133,7 +134,7 @@ class YunxiaoService:
         patchsets = snapshot.patchsets
         head_patchset = snapshot.head_patchset
         comments = snapshot.comments
-        files = snapshot.files
+        files = self._changed_files(ref, snapshot.base_patchset, head_patchset)
         checks = snapshot.checks
         shown_files = files[:page_size]
         timeline = build_timeline(ref=ref, patchsets=patchsets, comments=comments, checks=checks)
@@ -213,7 +214,6 @@ class YunxiaoService:
                 )
             )
         )
-        files = self._changed_files(ref, base_patchset, head_patchset)
         checks = self._checks_for_head(
             ref,
             head_patchset,
@@ -221,13 +221,29 @@ class YunxiaoService:
             flow_run_id=flow_run_id,
         )
         return MrSnapshotOutput(
-            overview=overview,
+            overview=overview.model_copy(
+                update={
+                    "reviewers": sorted(
+                        overview.reviewers,
+                        key=lambda item: (
+                            item.user_id or item.username or item.email or item.name or "",
+                            item.model_dump_json(exclude_none=True),
+                        ),
+                    )
+                }
+            ),
             patchsets=patchsets,
             base_patchset=base_patchset,
             head_patchset=head_patchset,
-            comments=comments,
-            files=files,
-            checks=checks,
+            comments=_sorted_comments(comments),
+            checks=sorted(
+                checks,
+                key=lambda item: (
+                    item.context,
+                    item.sha,
+                    item.model_dump_json(exclude_none=True),
+                ),
+            ),
         )
 
     def comments(
@@ -648,6 +664,21 @@ class YunxiaoService:
             f"Request changes: `yx-llm mr review {ref.local_id} --repo {ref.repo.display} "
             "--opinion NOT_PASS --body '<review_summary>'`",
         ]
+
+
+def _sorted_comments(comments: list[MrComment]) -> list[MrComment]:
+    comments = [
+        comment.model_copy(update={"children": _sorted_comments(comment.children)})
+        for comment in comments
+    ]
+    return sorted(
+        comments,
+        key=lambda item: (
+            item.comment_time or item.last_edit_time or "",
+            item.comment_biz_id,
+            item.model_dump_json(exclude_none=True),
+        ),
+    )
 
 
 def now_iso() -> str:

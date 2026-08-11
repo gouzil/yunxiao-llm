@@ -247,7 +247,6 @@ class MrSnapshotOutput(YxBaseModel):
     base_patchset: PatchSet | None = None
     head_patchset: PatchSet | None = None
     comments: list[MrComment] = Field(default_factory=list)
-    files: list[ChangedFile] = Field(default_factory=list)
     checks: list[CheckItem] = Field(default_factory=list)
 
 
