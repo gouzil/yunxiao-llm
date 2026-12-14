@@ -443,11 +443,13 @@ class YunxiaoService:
         *,
         repo: str | None,
         body: str,
+        images: list[str] | None = None,
+        image_branch: str | None = None,
         reply_to: str | None = None,
         draft: bool | None = None,
         resolved: bool | None = None,
     ) -> MrCommentOutput:
-        if not body.strip():
+        if not images and image_branch is None and not body.strip():
             raise YxLlmError(
                 "comment body cannot be empty", category="validation", command="yx-llm mr comment"
             )
@@ -459,6 +461,8 @@ class YunxiaoService:
                 local_id=ref.local_id,
                 comment_type="GLOBAL_COMMENT",
                 content=body,
+                images=images or [],
+                image_branch=image_branch,
                 draft=draft,
                 resolved=resolved,
                 parent_comment_biz_id=reply_to,
@@ -479,6 +483,8 @@ class YunxiaoService:
         from_patchset: str,
         to_patchset: str,
         body: str,
+        images: list[str] | None = None,
+        image_branch: str | None = None,
         draft: bool | None = None,
         resolved: bool | None = None,
     ) -> MrReviewCommentOutput:
@@ -495,7 +501,7 @@ class YunxiaoService:
                 command="yx-llm mr review-comment",
                 next_commands=["yx-llm mr diff-start <mr> --repo <repo>"],
             )
-        if not body.strip():
+        if not images and image_branch is None and not body.strip():
             raise YxLlmError(
                 "comment body cannot be empty",
                 category="validation",
@@ -509,6 +515,8 @@ class YunxiaoService:
                 local_id=ref.local_id,
                 comment_type="INLINE_COMMENT",
                 content=body,
+                images=images or [],
+                image_branch=image_branch,
                 draft=draft,
                 resolved=resolved,
                 file_path=path,

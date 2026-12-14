@@ -151,6 +151,17 @@ yx-llm mr review 128 --repo org-1/platform/order-service --opinion PASS --body-f
 yx-llm mr review 128 --repo org-1/platform/order-service --opinion NOT_PASS --body '需要修改。'
 ```
 
+全局评论和行内评论都支持附图。先确认 `yunxiao mr comment --help` 列出了 `--image`，并在目标仓库准备一个可写、长期保留的分支。上传需要创建文件的权限。
+
+```bash
+yx-llm mr comment 128 --repo org-1/platform/order-service \
+  --image-branch review-images --image before.png --image after.png
+```
+
+可省略正文，也可以搭配 `--body` 或 `--body-file`。图片按参数顺序追加，支持 PNG、JPEG、GIF、WebP 和 SVG，每张最多 10 MiB。宿主暂不支持 `--reply-to` 附图。
+
+**即使使用 `--draft`，每张图也会立即在指定分支的 `.yunxiao/mr-images/` 下产生一次提交，仓库读者可见。** 删除分支可能导致链接失效。部分上传成功后如遇失败，可从错误输出中复制已提交的链接，避免重复上传。
+
 行内评论必须使用 `mr diff-start` 输出的单行坐标和 patchset 标识：
 
 ```bash

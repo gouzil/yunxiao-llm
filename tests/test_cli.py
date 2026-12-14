@@ -178,3 +178,177 @@ class FakeService:
     def review(self, *args, **kwargs):
         self.wrote = True
         return MrReviewOutput(ref=self.ref, review_opinion=kwargs["opinion"], result=True)
+
+
+def test_image_only_comment_resolves_repo_and_keeps_order(monkeypatch) -> None:
+    calls = []
+
+    def run(argv, **kwargs):
+        calls.append(argv)
+        if argv[1] == "api":
+            return subprocess.CompletedProcess(
+                argv, 0, '[{"id":42,"pathWithNamespace":"org/team/repo"}]', ""
+            )
+        return subprocess.CompletedProcess(
+            argv, 0, "✓ Commented on merge request !3\n- Comment ID: CRMC_3", ""
+        )
+
+    monkeypatch.setattr(config.subprocess, "run", run)
+    result = runner.invoke(
+        cli.app,
+        [
+            "mr",
+            "comment",
+            "https://codeup.aliyun.com/org/team/repo/change/3",
+            "--image-branch",
+            "assets",
+            "--image",
+            "a,b.png",
+            "--image",
+            "b c.svg",
+        ],
+    )
+    assert result.exit_code == 0
+    assert "comment: CRMC_3" in result.output
+    assert len(calls) == 2
+    assert calls[1] == [
+        "yunxiao",
+        "mr",
+        "comment",
+        "3",
+        "--plain",
+        "--organization",
+        "org",
+        "--repo",
+        "42",
+        "--image-branch",
+        "assets",
+        "--image",
+        "a,b.png",
+        "--image",
+        "b c.svg",
+    ]
+
+
+def test_inline_image_comment_with_body_file(monkeypatch) -> None:
+    calls = []
+
+    def run(argv, **kwargs):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "- Comment ID: id", "")
+
+    monkeypatch.setattr(config.subprocess, "run", run)
+    result = runner.invoke(
+        cli.app,
+        [
+            "mr",
+            "review-comment",
+            "3",
+            "--repo",
+            "org/42",
+            "--image",
+            "x.png",
+            "--image-branch",
+            "assets",
+            "--draft",
+            "--resolved",
+            "true",
+            "--body-file",
+            "-",
+            "--path",
+            "a.py",
+            "--line",
+            "9",
+            "--patchset",
+            "s",
+            "--from-patchset",
+            "t",
+            "--to-patchset",
+            "s",
+        ],
+        input="my note",
+    )
+    assert result.exit_code == 0
+    assert "path: a.py\nline: 9\npatchset: s\nstate: DRAFT\nresolved: true" in result.output
+    assert calls[0][9:] == [
+        "--image-branch",
+        "assets",
+        "--image",
+        "x.png",
+        "--body",
+        "my note",
+        "--draft",
+        "--resolved",
+        "--file",
+        "a.py",
+        "--line",
+        "9",
+        "--patch-set",
+        "s",
+        "--from-patch-set",
+        "t",
+        "--to-patch-set",
+        "s",
+    ]
+
+
+def test_invalid_image_options_never_call_host(monkeypatch) -> None:
+    def unexpected(*args, **kwargs):
+        raise AssertionError
+
+    monkeypatch.setattr(config.subprocess, "run", unexpected)
+    for flags, message in [
+        (["--image", "x"], "--image requires --image-branch"),
+        (["--image-branch", "assets"], "--image-branch requires --image"),
+        (
+            ["--image", "x", "--image-branch", "assets", "--reply-to", "id"],
+            "cannot be used with --reply-to",
+        ),
+    ]:
+        result = runner.invoke(cli.app, ["mr", "comment", "3", "--repo", "org/42", *flags])
+        assert result.exit_code == 1
+        assert message in result.output
+
+
+def test_image_comment_preserves_partial_upload_links(monkeypatch) -> None:
+    links = [f"Image already committed: https://example.org/{'x' * 170}/{i}" for i in range(2)]
+
+    def run(argv, **kwargs):
+        return subprocess.CompletedProcess(argv, 1, "", "\n".join([*links, "403 token=secret"]))
+
+    monkeypatch.setattr(config.subprocess, "run", run)
+    result = runner.invoke(
+        cli.app,
+        [
+            "mr",
+            "comment",
+            "3",
+            "--repo",
+            "org/42",
+            "--image",
+            "x",
+            "--image",
+            "y",
+            "--image-branch",
+            "assets",
+        ],
+    )
+    assert result.exit_code == 1
+    assert all(link in result.output for link in links)
+    assert "403" in result.output
+    assert "secret" not in result.output
+
+
+def test_image_comment_missing_receipt_id_does_not_retry(monkeypatch) -> None:
+    calls = []
+
+    def run(argv, **kwargs):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "Commented", "")
+
+    monkeypatch.setattr(config.subprocess, "run", run)
+    args = ["mr", "comment", "3", "--repo", "org/42", "--image", "x", "--image-branch", "assets"]
+    result = runner.invoke(cli.app, args)
+    assert result.exit_code == 1
+    assert "Check MR comments before retrying" in result.output
+    assert len(calls) == 1

@@ -248,6 +248,16 @@ def checks(
             service.close()
 
 
+ImagePaths = Annotated[
+    list[str] | None,
+    typer.Option("--image", help="Local image to append (repeatable, requires --image-branch)"),
+]
+ImageBranch = Annotated[
+    str | None,
+    typer.Option("--image-branch", help="Existing branch for image commits, even for drafts"),
+]
+
+
 @mr_app.command()
 def comment(
     subject: Annotated[str, typer.Argument(help="MR local ID or Codeup MR URL")],
@@ -255,6 +265,8 @@ def comment(
     body: Annotated[str | None, typer.Option("--body")] = None,
     body_file: Annotated[str | None, typer.Option("--body-file")] = None,
     reply_to: Annotated[str | None, typer.Option("--reply-to")] = None,
+    image: ImagePaths = None,
+    image_branch: ImageBranch = None,
     draft: Annotated[bool, typer.Option("--draft")] = False,
     resolved: Annotated[str | None, typer.Option("--resolved")] = None,
 ) -> None:
@@ -265,7 +277,9 @@ def comment(
         output = service.comment(
             subject,
             repo=repo,
-            body=_read_body(body=body, body_file=body_file, command=command),
+            body=_read_body(body=body, body_file=body_file, command=command, optional=True) or "",
+            images=image,
+            image_branch=image_branch,
             reply_to=reply_to,
             draft=draft,
             resolved=_parse_bool(resolved),
@@ -290,6 +304,8 @@ def review_comment(
     repo: Annotated[str | None, typer.Option("--repo")] = None,
     body: Annotated[str | None, typer.Option("--body")] = None,
     body_file: Annotated[str | None, typer.Option("--body-file")] = None,
+    image: ImagePaths = None,
+    image_branch: ImageBranch = None,
     draft: Annotated[bool, typer.Option("--draft")] = False,
     resolved: Annotated[str | None, typer.Option("--resolved")] = None,
 ) -> None:
@@ -305,7 +321,9 @@ def review_comment(
             patchset=patchset,
             from_patchset=from_patchset,
             to_patchset=to_patchset,
-            body=_read_body(body=body, body_file=body_file, command=command),
+            body=_read_body(body=body, body_file=body_file, command=command, optional=True) or "",
+            images=image,
+            image_branch=image_branch,
             draft=draft,
             resolved=_parse_bool(resolved),
         )

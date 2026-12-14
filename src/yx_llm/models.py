@@ -376,6 +376,8 @@ class CreateChangeRequestCommentRequest(YxBaseModel):
         serialization_alias="commentType"
     )
     content: str
+    images: list[str] = Field(default_factory=list, exclude=True)
+    image_branch: str | None = Field(default=None, exclude=True)
     draft: bool | None = None
     resolved: bool | None = None
     parent_comment_biz_id: str | None = Field(
