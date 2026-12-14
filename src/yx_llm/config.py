@@ -92,4 +92,12 @@ def _redact(detail: str) -> str:
         r"\1=<redacted>",
         detail,
     )
-    return detail[:300]
+    # Keep recovery links separate from the bounded diagnostic on partial uploads.
+    links = []
+    diagnostics = []
+    for line in detail.splitlines():
+        if re.fullmatch(r"Image already committed: https?://\S+", line):
+            links.append(line)
+        else:
+            diagnostics.append(line)
+    return "\n".join([*links, "\n".join(diagnostics)[:300]])

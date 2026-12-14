@@ -217,6 +217,8 @@ Use global comments for broad status or discussion:
 yunxiao llm mr comment 128 --repo org-1/platform/order-service --body-file /tmp/yunxiao-reply.md
 ```
 
+For an authorized image attachment, add `--image-branch review-images --image before.png --image after.png` to either comment command. Use an existing writable branch intended for lasting image storage. Each image creates a separate commit visible to repository readers even for drafts. The body is optional with images. The host appends images in order and does not support attachments with `--reply-to`. On failure, reuse any already committed links from stderr.
+
 Immediately before posting an inline comment, rerun `mr diff-start` for the target path. Use only the line and patchset coordinates from that fresh output; if the head changed, re-check the target line before posting.
 
 Use inline comments only with those fresh coordinates:

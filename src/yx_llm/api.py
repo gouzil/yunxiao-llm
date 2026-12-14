@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 from urllib.parse import quote, unquote, urlencode
 
@@ -128,7 +129,78 @@ class YunxiaoApiClient:
         params = dump_request(req, exclude={"organization_id", "repository_id", "sha"})
         return self._request("GET", path, params=params)
 
+    def _comment_with_images(self, req: CreateChangeRequestCommentRequest) -> dict[str, Any]:
+        if not req.images:
+            raise YxLlmError(
+                "--image-branch requires --image", category="validation", command=self.command
+            )
+        if not req.image_branch or not req.image_branch.strip():
+            raise YxLlmError(
+                "--image requires --image-branch", category="validation", command=self.command
+            )
+        if req.parent_comment_biz_id is not None or req.root_comment_biz_id is not None:
+            raise YxLlmError(
+                "--image cannot be used with --reply-to",
+                category="validation",
+                command=self.command,
+            )
+
+        repo = self._resolve_repository_id(req.organization_id, req.repository_id)
+        args = [
+            "mr",
+            "comment",
+            str(req.local_id),
+            "--plain",
+            "--organization",
+            req.organization_id,
+            "--repo",
+            repo,
+            "--image-branch",
+            req.image_branch,
+        ]
+        for filename in req.images:
+            args.extend(["--image", filename])
+        if req.content:
+            args.extend(["--body", req.content])
+        if req.draft:
+            args.append("--draft")
+        if req.resolved:
+            args.append("--resolved")
+        if req.comment_type == "INLINE_COMMENT":
+            args.extend(
+                [
+                    "--file",
+                    str(req.file_path),
+                    "--line",
+                    str(req.line_number),
+                    "--patch-set",
+                    str(req.patchset_biz_id),
+                    "--from-patch-set",
+                    str(req.from_patchset_biz_id),
+                    "--to-patch-set",
+                    str(req.to_patchset_biz_id),
+                ]
+            )
+
+        # The host prints a receipt only. Never retry a successful write to recover its ID.
+        receipt = run_yunxiao(args, command=self.command, parse_json=False, allow_empty=True) or ""
+        match = re.search(r"(?m)^- Comment ID:[ \t]*(\S+)", receipt)
+        if not match:
+            raise YxLlmError(
+                "Comment submitted but ID unavailable. Check MR comments before retrying",
+                category="api",
+                command=self.command,
+            )
+        return {
+            **dump_request(req, exclude={"organization_id", "repository_id", "local_id"}),
+            "commentBizId": match[1],
+            "state": "DRAFT" if req.draft else "OPENED",
+            "resolved": bool(req.resolved),
+        }
+
     def create_change_request_comment(self, req: CreateChangeRequestCommentRequest) -> Any:
+        if req.images or req.image_branch is not None:
+            return self._comment_with_images(req)
         path = (
             f"{self.codeup_base(req.organization_id, req.repository_id)}"
             f"/changeRequests/{req.local_id}/comments"
