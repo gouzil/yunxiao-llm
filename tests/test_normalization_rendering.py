@@ -9,6 +9,7 @@ from typer.testing import CliRunner
 
 from yx_llm import cli, config
 from yx_llm.api import YunxiaoApiClient
+from yx_llm.errors import YxLlmError
 from yx_llm.models import GetChangeRequestRequest
 from yx_llm.normalization import (
     flow_ids_from_url,
@@ -17,7 +18,13 @@ from yx_llm.normalization import (
     normalize_diff_files,
     right_side_lines,
 )
-from yx_llm.render import render_checks, render_comments, render_diff_start, render_mr_view
+from yx_llm.render import (
+    VIEW_SECTIONS,
+    render_checks,
+    render_comments,
+    render_diff_start,
+    render_mr_view,
+)
 from yx_llm.service import YunxiaoService
 
 NESTED_COMMENT_RESPONSE = {
@@ -61,7 +68,7 @@ runner = CliRunner()
 def test_service_renders_mr_view_snapshot(fixture_json) -> None:
     service = YunxiaoService(client=FakeClient(fixture_json))
 
-    output = service.view("128", repo="platform/order-service", page_size=2)
+    output = service.view("128", repo="platform/order-service", page_size=2, sections=VIEW_SECTIONS)
     text = render_mr_view(output)
 
     assert "timeline_kind: comments_patchsets_synthetic" in text
@@ -312,7 +319,7 @@ def test_nested_comments_render_as_timeline_events(fixture_json) -> None:
         client=FakeClient(fixture_json, comment_response=NESTED_COMMENT_RESPONSE)
     )
 
-    output = service.view("128", repo="platform/order-service", page_size=2)
+    output = service.view("128", repo="platform/order-service", page_size=2, sections={"timeline"})
     comment_ids = [event.source_id for event in output.timeline.shown if event.source == "comment"]
     text = render_mr_view(output, show={"timeline"})
 
@@ -338,6 +345,8 @@ def test_doctor_reports_cli_context_and_remote_probe(fixture_json, monkeypatch) 
         "active login",
         "repository selector (`org-1/platform/order-service`)",
         "merge request (`128`)",
+        "P1 comment update",
+        "P1 native checks",
     ]
 
 
@@ -541,3 +550,6 @@ class FakeClient(YunxiaoApiClient):
     def get_pipeline_run(self, req):
         self.calls.append("get_pipeline_run")
         return self.fixture_json("flow_run.json")
+
+    def native_checks(self, ref, patchset_id):
+        raise YxLlmError('unknown command "checks" for "mr"', category="api", command="checks")

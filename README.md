@@ -1,6 +1,6 @@
 # yx-llm
 
-`yx-llm` 是一个面向云效 Codeup 合并请求的 Python CLI。它把合并请求里的元信息、评论、patchset、变更文件、diff、commit status 和可选 Flow 运行详情整理成适合 LLM 阅读的结构化文本，并在输出中给出下一步可执行命令。
+`yx-llm` 是一个面向云效 Codeup 合并请求的 Python CLI。它把合并请求里的元信息、评论、patchset、变更文件、diff、commit status、原生 CI 卡点和可选 Flow 运行详情整理成适合 LLM 阅读的结构化文本，并在输出中给出下一步可执行命令。
 
 它借鉴 `gh-llm` 的交互方式，但不伪装成 GitHub CLI，也不做 GitHub 兼容层。所有云效访问都通过 `yunxiao` CLI 完成，同时保留云效自己的概念：MR local ID、Codeup 仓库 selector、patchset ID、commit status、PASS/NOT_PASS 评审意见。
 
@@ -16,6 +16,8 @@ pip install -e .
 ```bash
 yx-llm
 ```
+
+简览、讨论索引、批量评论读取和增量时间线沿用宿主的 raw API 能力。原生 CI 明细和评论更新要求宿主提供 `yunxiao mr checks`、`yunxiao mr comment-edit` 及解决/重开的 JSON 回执。可使用 `yx-llm doctor` 检查配套能力。
 
 ## 作为 Yunxiao CLI 扩展
 
@@ -91,13 +93,14 @@ organization 或默认仓库。`yx-llm doctor` 会检查 CLI 和活动登录，�
 | `doctor --repo --mr`、`mr view`、`mr snapshot`、`mr comments`、`mr files` | 代码管理 | 合并请求 | 只读 |
 | `mr diff-start` | 代码管理 | 代码比较 | 只读 |
 | `mr view` / `mr snapshot` / `mr checks` 的检查摘要 | 代码管理 | 提交状态 | 只读 |
+| `mr checks` 的原生 CI 卡点 | 代码管理 | 合并请求 | 只读 |
 | Flow 详情增强，可选 | 流水线 | 流水线运行实例 | 只读 |
 
 如果需要发表评论、行内评论或提交评审意见，额外需要：
 
 | CLI 能力 | 云效产品 | 资源 | 权限 |
 | --- | --- | --- | --- |
-| `mr comment`、`mr review-comment`、`mr review` | 代码管理 | 合并请求 | 读写 |
+| `mr comment`、`mr review-comment`、`mr review`、`mr comment-edit`、`mr resolve-comment`、`mr unresolve-comment` | 代码管理 | 合并请求 | 读写 |
 
 如果你的云效界面还是旧版 token 权限，文档中说明 `repo` 和 `group` 代表代码库或代码组下的全部资源。此时只读命令至少需要目标代码库的读权限；写评论和提交评审意见需要目标代码库的写权限。
 
@@ -106,6 +109,8 @@ organization 或默认仓库。`yx-llm doctor` 会检查 CLI 和活动登录，�
 - [个人访问令牌](https://help.aliyun.com/zh/yunxiao/user-guide/personal-access-token)
 - [GetChangeRequest - 查询合并请求](https://help.aliyun.com/zh/yunxiao/developer-reference/getchangerequest-query-merge-request)
 - [CreateChangeRequestComment - 创建合并请求评论](https://help.aliyun.com/zh/yunxiao/developer-reference/createchangerequestcomment)
+- [UpdateChangeRequestComment - 更新合并请求评论](https://help.aliyun.com/zh/yunxiao/developer-reference/updatechangerequestcomment)
+- [ListChangeRequestCICheckList - 查询合并请求 CI 自动化检查列表](https://help.aliyun.com/zh/yunxiao/developer-reference/listchangerequestcichicklist-query-merge-request-ci-automated-check-list)
 - [ReviewChangeRequest - 评审合并请求](https://help.aliyun.com/zh/yunxiao/developer-reference/reviewchangerequest-review-merge-request)
 - [GetCompare - 查询代码比较内容](https://help.aliyun.com/zh/yunxiao/developer-reference/getcompare)
 - [ListCommitStatuses - 查询提交状态列表](https://help.aliyun.com/zh/yunxiao/developer-reference/listcommitstatuses-query-the-submission-status-list)
@@ -119,11 +124,15 @@ organization 或默认仓库。`yx-llm doctor` 会检查 CLI 和活动登录，�
 yx-llm doctor --repo org-1/platform/order-service --mr 128
 ```
 
-渲染 MR 上下文：
+默认读取 MR 简览，包括当前源版本、描述摘要、最近活动、检查状态和完整未解决讨论索引。按需指定区块获取更多信息：
 
 ```bash
 yx-llm mr view 128 --repo org-1/platform/order-service
 yx-llm mr view 'https://codeup.example.com/org-1/platform/order-service/change/128'
+yx-llm mr view 128 --repo org-1/platform/order-service --show meta,description
+yx-llm mr view 128 --repo org-1/platform/order-service --show threads --json
+yx-llm mr view 128 --repo org-1/platform/order-service --show threads --include-resolved
+yx-llm mr view 128 --repo org-1/platform/order-service --show all
 ```
 
 一次读取 MR 概览、patchsets、完整评论和检查结果，不查询变更文件树。默认输出纯文本；
@@ -138,10 +147,24 @@ yx-llm mr snapshot 128 --repo org-1/platform/order-service --json
 
 ```bash
 yx-llm mr comments 128 --repo org-1/platform/order-service
+yx-llm mr comments 128 --repo org-1/platform/order-service --comment ID1 --comment ID2
 yx-llm mr files 128 --repo org-1/platform/order-service --page 1 --page-size 20
 yx-llm mr checks 128 --repo org-1/platform/order-service
 yx-llm mr diff-start 128 --repo org-1/platform/order-service --path src/orders/service.py
 ```
+
+增量刷新与分页时间线：
+
+```bash
+yx-llm mr view 128 --repo org-1/platform/order-service --show timeline --after 2026-12-21T08:00:00Z
+yx-llm mr view 128 --repo org-1/platform/order-service --show timeline --timeline-page 2 --timeline-page-size 20
+```
+
+使用前一次读取的 fetched_at 作为 after，边界包含该时刻，适合按稳定事件 ID 去重。
+before 为排除的上界。增量时间线会纳入旧评论的编辑、后代回复及解决状态变化。
+
+显式 checks 在支持 `mr checks` 的新宿主上补充对应源 patchset 的 CI 卡点、代码扫描
+及必需检查项，旧宿主仍可读取 commit status。通过 `yx-llm doctor` 查看原生能力状态。
 
 发表评论和评审意见：
 
@@ -150,6 +173,17 @@ yx-llm mr comment 128 --repo org-1/platform/order-service --body-file reply.md
 yx-llm mr review 128 --repo org-1/platform/order-service --opinion PASS --body-file review.md
 yx-llm mr review 128 --repo org-1/platform/order-service --opinion NOT_PASS --body '需要修改。'
 ```
+
+配套宿主提供 `mr comment-edit` 时，可编辑已有评论、解决或重新开启根讨论。
+
+```bash
+yx-llm mr comment-edit 128 --repo org-1/platform/order-service --comment COMMENT_ID --body-file reply.md
+yx-llm mr resolve-comment 128 --repo org-1/platform/order-service --comment ROOT_ID
+yx-llm mr unresolve-comment 128 --repo org-1/platform/order-service --comment ROOT_ID
+```
+
+操作结果经过结构化回执和评论读回核对，`verified: true` 表示实际字段已匹配，
+不确定时按照输出命令读取目标评论。编辑支持 `--body-file -` 读取标准输入。
 
 全局评论和行内评论都支持附图。先确认 `yunxiao mr comment --help` 列出了 `--image`，并在目标仓库准备一个可写、长期保留的分支。上传需要创建文件的权限。
 
@@ -175,11 +209,23 @@ yx-llm mr review-comment 128 \
   --body '这里返回 existing 前需要确认状态不是 CANCELLED。'
 ```
 
+## 阅读效率评测
+
+使用固定数据离线重放 CLI 工作流并检查证据、请求数量及输出成本。
+
+```bash
+uv run python -m evals --strict
+uv run python -m evals --strict --baseline 253aa63
+uv run --with tiktoken==0.12.0 python -m evals --strict --baseline 253aa63 --tokens
+```
+
+参考[评测及跨仓库本地联调说明](evals/README.md)。
+
 ## 已知限制
 
 - 时间线是合成时间线，只包含评论、patchset 和 commit status。
 - MR 状态历史不会从当前 MR 状态快照中伪造出来。
-- 检查结果来源是最新 `MERGE_SOURCE` patchset commit 上的 Codeup commit status。
+- 默认简览读取最新 `MERGE_SOURCE` patchset commit 的 Codeup commit status。显式 checks 还会查询该 patchset 的原生 CI 数据，当前版本、失效项和未知状态依据返回字段标记。
 - Flow 详情是尽力补充，只从 commit status `targetUrl` 或显式 pipeline IDs 加载。
 - 云效行内评论 API 暴露的是单个 `line_number`；一个请求不能锚定多行范围。
 - `yunxiao` CLI 是必需的运行时依赖；`yx-llm` 不读取或显示其凭据。

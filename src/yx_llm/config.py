@@ -14,10 +14,16 @@ def run_yunxiao(
     command: str,
     parse_json: bool = True,
     allow_empty: bool = False,
+    input_text: str | None = None,
 ) -> Any:
     argv = ["yunxiao", *args]
     try:
-        result = subprocess.run(argv, capture_output=True, text=True, check=False)
+        if input_text is None:
+            result = subprocess.run(argv, capture_output=True, text=True, check=False)
+        else:
+            result = subprocess.run(
+                argv, capture_output=True, check=False, input=input_text.encode("utf-8")
+            )
     except FileNotFoundError as exc:
         raise YxLlmError(
             "yunxiao CLI is required; install gouzil/yunxiao-cli",
@@ -30,7 +36,12 @@ def run_yunxiao(
         ) from exc
 
     if result.returncode:
-        detail = _redact(result.stderr.strip()) or f"exit status {result.returncode}"
+        stderr = (
+            result.stderr.decode("utf-8", errors="replace")
+            if isinstance(result.stderr, bytes)
+            else result.stderr
+        )
+        detail = _redact(stderr.strip()) or f"exit status {result.returncode}"
         category = _error_category(detail)
         raise YxLlmError(
             f"yunxiao CLI failed: {detail}",
@@ -39,7 +50,15 @@ def run_yunxiao(
             next_commands=["yunxiao auth login"] if category == "authentication" else None,
         )
 
-    output = result.stdout.strip()
+    try:
+        stdout = (
+            result.stdout.decode("utf-8") if isinstance(result.stdout, bytes) else result.stdout
+        )
+    except UnicodeError as exc:
+        raise YxLlmError(
+            "yunxiao CLI returned invalid UTF-8", category="api", command=command
+        ) from exc
+    output = stdout.strip()
     if not output:
         if allow_empty:
             return None

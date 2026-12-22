@@ -1,9 +1,11 @@
 from __future__ import annotations
 
-from datetime import datetime
+import re
+from datetime import UTC, datetime
+from shlex import quote
 from typing import Literal
 
-from .api import YunxiaoApiClient
+from .api import YunxiaoApiClient, host_has_mr_command, missing_host_command
 from .config import run_yunxiao
 from .errors import YxLlmError
 from .models import (
@@ -25,8 +27,10 @@ from .models import (
     MrComment,
     MrCommentOutput,
     MrCommentsOutput,
+    MrCommentUpdateOutput,
     MrDiffStartOutput,
     MrFilesOutput,
+    MrOverview,
     MrReviewCommentOutput,
     MrReviewOutput,
     MrSnapshotOutput,
@@ -35,13 +39,17 @@ from .models import (
     MrViewFrontmatter,
     MrViewOutput,
     MrViewTimeline,
+    NormalizedMrRef,
+    PatchSet,
     ReviewChangeRequestRequest,
 )
 from .normalization import (
+    build_thread_index,
     build_timeline,
     flow_ids_from_url,
     normalize_changed_files,
     normalize_check_items,
+    normalize_comment_tree,
     normalize_comments,
     normalize_diff_files,
     normalize_flow_run,
@@ -49,7 +57,10 @@ from .normalization import (
     normalize_patchsets,
     select_base_patchset,
     select_head_patchset,
+    timeline_selection,
+    walk_comments,
 )
+from .review_checks import attach_native_statuses, merge_conditions
 from .selectors import parse_repo_selector, resolve_mr_ref
 
 
@@ -111,74 +122,238 @@ class YunxiaoService:
             except YxLlmError as exc:
                 probes.append(DoctorProbe(name="remote probe", ok=False, detail=exc.message))
         status = "ok" if all(probe.ok for probe in probes) else "unhealthy"
+        capable = host_has_mr_command("comment-edit", command="yx-llm doctor")
+        checks_capable = host_has_mr_command("checks", command="yx-llm doctor")
+        probes.extend(
+            [
+                DoctorProbe(
+                    name="P1 comment update",
+                    ok=True if capable else None,
+                    detail="available" if capable else "optional; upgrade yunxiao-cli",
+                ),
+                DoctorProbe(
+                    name="P1 native checks",
+                    ok=True if checks_capable else None,
+                    detail="available" if checks_capable else "optional; upgrade yunxiao-cli",
+                ),
+            ]
+        )
         return DoctorOutput(probes=probes, status=status)  # type: ignore[arg-type]
+
+    def _overview(self, ref: NormalizedMrRef):
+        return normalize_overview(
+            self.client.get_change_request(
+                GetChangeRequestRequest(
+                    organization_id=ref.organization_id,
+                    repository_id=ref.repo.repository_id,
+                    local_id=ref.local_id,
+                )
+            ),
+            ref,
+        )
 
     def view(
         self,
         subject: str,
         *,
         repo: str | None,
-        page_size: int,
+        page_size: int = 20,
         flow_pipeline_id: str | None = None,
         flow_run_id: str | None = None,
+        sections: set[str] | None = None,
+        include_resolved: bool = False,
+        after: datetime | None = None,
+        before: datetime | None = None,
+        timeline_page: int | None = None,
+        timeline_page_size: int | None = None,
     ) -> MrViewOutput:
-        snapshot = self._snapshot(
-            subject,
-            repo=repo,
-            command="yx-llm mr view",
-            flow_pipeline_id=flow_pipeline_id,
-            flow_run_id=flow_run_id,
+        command = "yx-llm mr view"
+        fetched_at = now_iso()
+        ref = resolve_mr_ref(subject, repo=repo, command=command)
+        sections = sections if sections is not None else {"overview"}
+        compact = "overview" in sections
+        selected = {"meta", "description", "timeline", "checks", "threads"} if compact else sections
+        overview = self._overview(ref) if selected & {"meta", "description", "checks"} else None
+        patchsets, base_patchset, head_patchset = (
+            self._patchset_context(ref)
+            if selected & {"meta", "timeline", "checks", "files", "threads"}
+            else ([], None, None)
         )
-        overview = snapshot.overview
-        ref = overview.ref
-        patchsets = snapshot.patchsets
-        head_patchset = snapshot.head_patchset
-        comments = snapshot.comments
-        files = self._changed_files(ref, snapshot.base_patchset, head_patchset)
-        checks = snapshot.checks
+        comments = (
+            self._read_comment_tree(
+                ref, command=command, mr_biz_id=overview.mr_biz_id if overview else None
+            )
+            if selected & {"timeline", "threads"}
+            else []
+        )
+        ended = overview is not None and overview.status.upper() in {"CLOSED", "MERGED"}
+        explicit_flow = flow_pipeline_id is not None or flow_run_id is not None
+        read_checks = bool(selected & {"checks", "timeline"}) and (
+            not compact or not ended or explicit_flow
+        )
+        checks = (
+            self._checks_for_head(
+                ref,
+                head_patchset,
+                flow_pipeline_id=flow_pipeline_id,
+                flow_run_id=flow_run_id,
+                enrich_flow=("checks" in selected and not compact) or explicit_flow,
+            )
+            if read_checks
+            else []
+        )
+        files = (
+            self._changed_files(ref, base_patchset, head_patchset) if "files" in selected else []
+        )
         shown_files = files[:page_size]
-        timeline = build_timeline(ref=ref, patchsets=patchsets, comments=comments, checks=checks)
-        actions = self._actions(ref)
+        events = (
+            build_timeline(ref=ref, patchsets=patchsets, comments=comments, checks=checks)
+            if "timeline" in selected
+            else []
+        )
+        events = timeline_selection(events, after=after, before=before, recent=compact)
+        index = (
+            build_thread_index(
+                ref, head_patchset, comments, fetched_at, include_resolved=include_resolved
+            )
+            if "threads" in selected
+            else None
+        )
+        repo_arg = quote(ref.repo.display)
+        prefix = f"yx-llm mr view {ref.local_id} --repo {repo_arg}"
+        file_patch_args = (
+            f" --from-patchset {quote(base_patchset.patchset_biz_id)}"
+            f" --to-patchset {quote(head_patchset.patchset_biz_id)}"
+            if base_patchset and head_patchset
+            else None
+        )
+        timeline = MrViewTimeline(total=len(events))
+        if after is not None:
+            timeline.after = after.isoformat()
+        if before is not None:
+            timeline.before = before.isoformat()
+        if after is not None or before is not None:
+            timeline.notes.append(
+                "Only observable timestamps and current content are available. "
+                "Events without a known original time are included."
+            )
+        if compact:
+            timeline.shown = events[-8:]
+        elif timeline_page is not None or timeline_page_size is not None:
+            timeline.page = timeline_page or 1
+            timeline.page_size = timeline_page_size or 20
+            start = (timeline.page - 1) * timeline.page_size
+            timeline.shown = events[start : start + timeline.page_size]
+            window = (f" --after {timeline.after}" if timeline.after else "") + (
+                f" --before {timeline.before}" if timeline.before else ""
+            )
+            for page in ([timeline.page - 1] if timeline.page > 1 else []) + (
+                [timeline.page + 1] if start + timeline.page_size < len(events) else []
+            ):
+                timeline.expand_commands.append(
+                    f"{prefix} --show timeline{window} "
+                    f"--timeline-page {page} --timeline-page-size {timeline.page_size}"
+                )
+        else:
+            timeline.shown = events
+        timeline.hidden_count = len(events) - len(timeline.shown)
+        check_output = (
+            self._view_checks(
+                ref,
+                overview,
+                head_patchset,
+                checks,
+                native_requested="checks" in selected and not compact,
+                flow_pipeline_id=flow_pipeline_id,
+                flow_run_id=flow_run_id,
+            )
+            if "checks" in selected
+            else MrViewChecks()
+        )
         return MrViewOutput(
             frontmatter=MrViewFrontmatter(
                 mr=ref.local_id,
                 repo=ref.repo.display,
-                title=overview.title,
-                url=overview.web_url,
-                state=overview.status,
-                source_branch=overview.source_branch,
-                target_branch=overview.target_branch,
-                author=overview.author.display_name if overview.author else None,
-                updated_at=overview.updated_at,
-                fetched_at=now_iso(),
+                title=overview.title if overview else None,
+                url=overview.web_url if overview else None,
+                state=overview.status if overview else None,
+                source_branch=overview.source_branch if overview else None,
+                target_branch=overview.target_branch if overview else None,
+                author=overview.author.display_name if overview and overview.author else None,
+                updated_at=overview.updated_at if overview else None,
+                fetched_at=fetched_at,
                 head_commit=head_patchset.commit_id if head_patchset else None,
+                head_patchset=head_patchset.patchset_biz_id if head_patchset else None,
             ),
             overview=overview,
-            timeline=MrViewTimeline(shown=timeline, hidden_count=0),
+            timeline=timeline,
+            threads=index,
             files=MrViewFiles(
-                total=len(files),
-                total_add_lines=sum(file.add_lines for file in files),
-                total_del_lines=sum(file.del_lines for file in files),
+                from_patchset_biz_id=base_patchset.patchset_biz_id if base_patchset else None,
+                to_patchset_biz_id=head_patchset.patchset_biz_id if head_patchset else None,
+                total=len(files) if file_patch_args else None,
+                total_add_lines=sum(file.add_lines for file in files) if file_patch_args else None,
+                total_del_lines=sum(file.del_lines for file in files) if file_patch_args else None,
                 shown=shown_files,
                 expand_commands=[
-                    f"yx-llm mr files {ref.local_id} --repo {ref.repo.display} "
-                    "--page 1 --page-size 20",
+                    f"yx-llm mr files {ref.local_id} --repo {repo_arg} --page 1 --page-size 20"
+                    f"{file_patch_args}",
                     *(
                         [
-                            f"yx-llm mr diff-start {ref.local_id} "
-                            f"--repo {ref.repo.display} --path {shown_files[0].new_path}"
+                            f"yx-llm mr diff-start {ref.local_id} --repo {repo_arg} "
+                            f"--path {quote(shown_files[0].new_path)}{file_patch_args}"
                         ]
                         if shown_files
                         else []
                     ),
-                ],
+                ]
+                if "files" in selected and file_patch_args is not None
+                else [],
             ),
-            checks=MrViewChecks(
-                head_commit=head_patchset.commit_id if head_patchset else None,
-                items=checks,
-                flow_enrichment=_flow_enrichment(checks, flow_pipeline_id, flow_run_id),
+            checks=check_output,
+            sections=sections,
+            next_commands=(
+                [
+                    f"{prefix} --show description",
+                    f"{prefix} --show timeline",
+                    f"{prefix} --show threads",
+                    f"{prefix} --show checks",
+                    f"{prefix} --show files",
+                    f"yx-llm mr diff-start {ref.local_id} --repo {repo_arg}",
+                ]
+                if compact
+                else []
             ),
-            actions=actions,
+            actions=self._actions(ref) if "actions" in selected else [],
+        )
+
+    def _read_comment_tree(
+        self,
+        ref: NormalizedMrRef,
+        *,
+        command: str,
+        mr_biz_id: str | None = None,
+        ids: list[str] | None = None,
+        comment_type: Literal["GLOBAL_COMMENT", "INLINE_COMMENT"] | None = None,
+        resolved: bool | None = None,
+        state: Literal["OPENED", "DRAFT"] | None = None,
+        path: str | None = None,
+    ) -> list[MrComment]:
+        return normalize_comment_tree(
+            self.client.list_merge_request_comments(
+                ListMergeRequestCommentsRequest(
+                    organization_id=ref.organization_id,
+                    repository_id=ref.repo.repository_id,
+                    local_id=ref.local_id,
+                    comment_biz_id_list=ids or [],
+                    comment_type=comment_type,
+                    resolved=resolved,
+                    state=state,
+                    file_path=path,
+                )
+            ),
+            command=command,
+            mr_biz_id=mr_biz_id,
         )
 
     def snapshot(self, subject: str, *, repo: str | None) -> MrSnapshotOutput:
@@ -204,7 +379,7 @@ class YunxiaoService:
             ),
             ref,
         )
-        patchsets, base_patchset, head_patchset = self._patchset_context(ref)
+        patchsets, base_patchset, head_patchset = self._patchset_context(ref, legacy=True)
         comments = normalize_comments(
             self.client.list_merge_request_comments(
                 ListMergeRequestCommentsRequest(
@@ -251,34 +426,48 @@ class YunxiaoService:
         subject: str,
         *,
         repo: str | None,
-        comment: str | None = None,
+        comment: str | list[str] | None = None,
         comment_type: Literal["GLOBAL_COMMENT", "INLINE_COMMENT"] | None = None,
         resolved: bool | None = None,
         state: Literal["OPENED", "DRAFT"] | None = None,
         path: str | None = None,
     ) -> MrCommentsOutput:
-        ref = resolve_mr_ref(subject, repo=repo, command="yx-llm mr comments")
-        comments = normalize_comments(
-            self.client.list_merge_request_comments(
-                ListMergeRequestCommentsRequest(
-                    organization_id=ref.organization_id,
-                    repository_id=ref.repo.repository_id,
-                    local_id=ref.local_id,
-                    comment_biz_id_list=[comment] if comment else [],
-                    comment_type=comment_type,
-                    resolved=resolved,
-                    state=state,
-                    file_path=path,
-                )
-            )
+        command = "yx-llm mr comments"
+        fetched_at = now_iso()
+        ids = [comment] if isinstance(comment, str) else (comment or [])
+        ids = list(dict.fromkeys(identifier.strip() for identifier in ids))
+        if "" in ids:
+            raise YxLlmError("comment ID cannot be empty", category="validation", command=command)
+        ref = resolve_mr_ref(subject, repo=repo, command=command)
+        comments = self._read_comment_tree(
+            ref,
+            command=command,
+            ids=ids,
+            comment_type=comment_type,
+            resolved=resolved,
+            state=state,
+            path=path,
         )
+        if ids:
+            by_id = {node.comment_biz_id: root for root in comments for node in walk_comments(root)}
+            missing = [identifier for identifier in ids if identifier not in by_id]
+            if missing:
+                raise YxLlmError(
+                    f"requested comment IDs not found: {', '.join(missing)}",
+                    category="api",
+                    command=command,
+                    target=CommandTarget(repo=ref.repo.display, local_id=ref.local_id),
+                )
+            selected = {by_id[identifier].comment_biz_id: by_id[identifier] for identifier in ids}
+            comments = list(selected.values())
         return MrCommentsOutput(
             ref=ref,
             comments=comments,
-            comment_filter=comment,
-            fetched_at=now_iso(),
+            comment_filter=ids[0] if len(ids) == 1 else None,
+            comment_ids=ids,
+            fetched_at=fetched_at,
             actions=[
-                f"yx-llm mr comment {ref.local_id} --repo {ref.repo.display} "
+                f"yx-llm mr comment {ref.local_id} --repo {quote(ref.repo.display)} "
                 "--reply-to <commentBizId> --body '<reply_body>'"
             ],
         )
@@ -297,6 +486,13 @@ class YunxiaoService:
         _, base_patchset, head_patchset = self._patchset_context(ref)
         from_id = from_patchset or (base_patchset.patchset_biz_id if base_patchset else None)
         to_id = to_patchset or (head_patchset.patchset_biz_id if head_patchset else None)
+        if not from_id or not to_id:
+            raise YxLlmError(
+                "cannot determine source and target patchsets for files",
+                category="validation",
+                command="yx-llm mr files",
+                target=CommandTarget(repo=ref.repo.display, local_id=ref.local_id),
+            )
         files = self._changed_files_by_ids(ref, from_id, to_id)
         start = max(page - 1, 0) * page_size
         shown = files[start : start + page_size]
@@ -304,13 +500,15 @@ class YunxiaoService:
         next_command = None
         if page > 1:
             previous_command = (
-                f"yx-llm mr files {ref.local_id} --repo {ref.repo.display} "
-                f"--page {page - 1} --page-size {page_size}"
+                f"yx-llm mr files {ref.local_id} --repo {quote(ref.repo.display)} "
+                f"--page {page - 1} --page-size {page_size} "
+                f"--from-patchset {quote(from_id)} --to-patchset {quote(to_id)}"
             )
         if start + page_size < len(files):
             next_command = (
-                f"yx-llm mr files {ref.local_id} --repo {ref.repo.display} "
-                f"--page {page + 1} --page-size {page_size}"
+                f"yx-llm mr files {ref.local_id} --repo {quote(ref.repo.display)} "
+                f"--page {page + 1} --page-size {page_size} "
+                f"--from-patchset {quote(from_id)} --to-patchset {quote(to_id)}"
             )
         return MrFilesOutput(
             ref=ref,
@@ -349,12 +547,10 @@ class YunxiaoService:
                 command="yx-llm mr diff-start",
                 target=CommandTarget(repo=ref.repo.display, local_id=ref.local_id),
             )
-        from_commit = next(
-            (item.commit_id for item in patchsets if item.patchset_biz_id == from_id), None
-        )
-        to_commit = next(
-            (item.commit_id for item in patchsets if item.patchset_biz_id == to_id), None
-        )
+        from_commits = {item.commit_id for item in patchsets if item.patchset_biz_id == from_id}
+        to_commits = {item.commit_id for item in patchsets if item.patchset_biz_id == to_id}
+        from_commit = from_commits.pop() if len(from_commits) == 1 else None
+        to_commit = to_commits.pop() if len(to_commits) == 1 else None
         if not from_commit or not to_commit:
             raise YxLlmError(
                 "cannot determine commit context for diff",
@@ -382,27 +578,74 @@ class YunxiaoService:
             ref=ref,
             from_patchset_biz_id=from_id,
             to_patchset_biz_id=to_id,
+            from_commit=from_commit,
+            to_commit=to_commit,
+            current_head_patchset_biz_id=head_patchset.patchset_biz_id if head_patchset else None,
             head_commit=head_patchset.commit_id if head_patchset else None,
             files=diff_files,
             path=path,
             commands=DiffStartCommands(
                 focus_file=[
-                    f"yx-llm mr diff-start {ref.local_id} --repo {ref.repo.display} "
-                    f"--path {file.new_path}"
+                    f"yx-llm mr diff-start {ref.local_id} --repo {quote(ref.repo.display)} "
+                    f"--path {quote(file.new_path)} --from-patchset {quote(from_id)} "
+                    f"--to-patchset {quote(to_id)}"
                     for file in diff_files
                 ],
                 comment_inline=[
                     "yx-llm mr review-comment "
-                    f"{ref.local_id} --repo {ref.repo.display} --path {file.commentable.file_path} "
+                    f"{ref.local_id} --repo {quote(ref.repo.display)} "
+                    f"--path {quote(file.commentable.file_path)} "
                     f"--line {file.commentable.line_numbers[0]} "
-                    f"--patchset {file.commentable.patchset_biz_id} "
-                    f"--from-patchset {file.commentable.from_patchset_biz_id} "
-                    f"--to-patchset {file.commentable.to_patchset_biz_id} --body '<comment_body>'"
+                    f"--patchset {quote(file.commentable.patchset_biz_id)} "
+                    f"--from-patchset {quote(file.commentable.from_patchset_biz_id)} "
+                    f"--to-patchset {quote(file.commentable.to_patchset_biz_id)} "
+                    "--body '<comment_body>'"
                     for file in diff_files
                     if file.commentable is not None
                 ],
             ),
         )
+
+    def _view_checks(
+        self,
+        ref: NormalizedMrRef,
+        overview: MrOverview | None,
+        head: PatchSet | None,
+        checks: list[CheckItem],
+        *,
+        native_requested: bool,
+        flow_pipeline_id: str | None,
+        flow_run_id: str | None,
+    ) -> MrViewChecks:
+        output = MrViewChecks(
+            head_commit=head.commit_id if head else None,
+            head_patchset=head.patchset_biz_id if head else None,
+            items=checks,
+            flow_enrichment=_flow_enrichment(checks, flow_pipeline_id, flow_run_id),
+        )
+        if native_requested:
+            if head is None or not head.commit_id:
+                output.native_state = "unknown_head"
+            else:
+                try:
+                    output.native = self.client.native_checks(ref, head.patchset_biz_id)
+                    output.native_state = "available"
+                    output.items, output.unmatched_native_statuses = attach_native_statuses(
+                        checks, output.native, head.commit_id
+                    )
+                except YxLlmError as exc:
+                    if missing_host_command(exc, "checks"):
+                        output.native_state = "unsupported_host"
+                    else:
+                        output.native_state = "unavailable"
+                        output.native_error = exc.to_command_error()
+        output.conditions = merge_conditions(
+            overview,
+            native_state=output.native_state,
+            native=output.native,
+            head_commit=output.head_commit,
+        )
+        return output
 
     def checks(
         self,
@@ -412,11 +655,22 @@ class YunxiaoService:
         flow_pipeline_id: str | None = None,
         flow_run_id: str | None = None,
     ) -> MrChecksOutput:
+        fetched_at = now_iso()
         ref = resolve_mr_ref(subject, repo=repo, command="yx-llm mr checks")
+        overview = self._overview(ref)
         _, _, head_patchset = self._patchset_context(ref)
         checks = self._checks_for_head(
             ref,
             head_patchset,
+            flow_pipeline_id=flow_pipeline_id,
+            flow_run_id=flow_run_id,
+        )
+        evidence = self._view_checks(
+            ref,
+            overview,
+            head_patchset,
+            checks,
+            native_requested=True,
             flow_pipeline_id=flow_pipeline_id,
             flow_run_id=flow_run_id,
         )
@@ -431,10 +685,176 @@ class YunxiaoService:
             )
         return MrChecksOutput(
             ref=ref,
-            head_commit=head_patchset.commit_id if head_patchset else None,
-            items=checks,
+            head_commit=evidence.head_commit,
+            head_patchset=evidence.head_patchset,
+            items=evidence.items,
+            flow_enrichment=evidence.flow_enrichment,
+            native=evidence.native,
+            native_state=evidence.native_state,
+            native_error=evidence.native_error,
+            unmatched_native_statuses=evidence.unmatched_native_statuses,
+            conditions=evidence.conditions,
             notes=notes,
-            fetched_at=now_iso(),
+            fetched_at=fetched_at,
+        )
+
+    def update_comment(
+        self,
+        subject: str,
+        *,
+        repo: str | None,
+        comment_id: str,
+        action: Literal["edit", "resolve", "unresolve"],
+        body: str | None = None,
+    ) -> MrCommentUpdateOutput:
+        command = f"yx-llm mr {'comment-edit' if action == 'edit' else action + '-comment'}"
+        identifier = comment_id.strip()
+        if not identifier or (action == "edit" and (body is None or not body.strip())):
+            raise YxLlmError(
+                "comment ID and nonempty edit body required", category="validation", command=command
+            )
+        ref = resolve_mr_ref(subject, repo=repo, command=command)
+        target = CommandTarget(
+            repo=ref.repo.display, local_id=ref.local_id, comment_biz_id=identifier
+        )
+        read = (
+            f"yx-llm mr comments {ref.local_id} --repo {quote(ref.repo.display)} "
+            f"--comment {quote(identifier)}"
+        )
+        if not host_has_mr_command("comment-edit", command=command):
+            raise YxLlmError(
+                "P1 comment update requires a yunxiao-cli build supporting mr comment-edit",
+                category="configuration",
+                command=command,
+                target=target,
+                next_commands=["go install github.com/gouzil/yunxiao-cli/cmd/yunxiao@latest"],
+            )
+        previous_body = None
+        if action != "edit":
+            trees = self._read_comment_tree(ref, command=command, ids=[identifier])
+            root = next(
+                (
+                    tree
+                    for tree in trees
+                    if any(item.comment_biz_id == identifier for item in walk_comments(tree))
+                ),
+                None,
+            )
+            if root is None:
+                raise YxLlmError(
+                    "comment ID not found",
+                    category="api",
+                    command=command,
+                    target=target,
+                    next_commands=[read],
+                )
+            if root.comment_biz_id != identifier:
+                correct = (
+                    f"{command} {ref.local_id} --repo {quote(ref.repo.display)} "
+                    f"--comment {quote(root.comment_biz_id)}"
+                )
+                raise YxLlmError(
+                    f"resolve/unresolve requires root comment ID {root.comment_biz_id}",
+                    category="validation",
+                    command=command,
+                    target=target,
+                    next_commands=[correct],
+                )
+            previous_body = root.content
+        try:
+            receipt = self.client.update_comment(ref, identifier, action, body=body)
+        except YxLlmError as exc:
+            status = re.search(r"\bHTTP status:\s*(4\d{2})\b", exc.message)
+            explicit_failure = (
+                exc.category
+                in {"permission", "authentication", "configuration", "selector", "validation"}
+                or "update rejected" in exc.message
+                or (status is not None and status.group(1) != "408")
+            )
+            description = (
+                "comment update failed" if explicit_failure else "comment update outcome unverified"
+            )
+            raise YxLlmError(
+                f"{description}: {exc.message}",
+                category=exc.category,
+                command=command,
+                target=target,
+                next_commands=[read],
+            ) from exc
+        expected_resolved = None if action == "edit" else action == "resolve"
+        if (
+            isinstance(receipt, dict)
+            and str(receipt.get("mergeRequestId")) == str(ref.local_id)
+            and receipt.get("commentId") == identifier
+            and receipt.get("action") == action
+            and receipt.get("result") is False
+        ):
+            raise YxLlmError(
+                "comment update rejected (result=false)",
+                category="api",
+                command=command,
+                target=target,
+                next_commands=[read],
+            )
+        if (
+            not isinstance(receipt, dict)
+            or str(receipt.get("mergeRequestId")) != str(ref.local_id)
+            or receipt.get("commentId") != identifier
+            or receipt.get("action") != action
+            or receipt.get("result") is not True
+            or "resolved" not in receipt
+            or receipt["resolved"] is not expected_resolved
+        ):
+            raise YxLlmError(
+                "comment update outcome unverified: unexpected host receipt",
+                category="api",
+                command=command,
+                target=target,
+                next_commands=[read],
+            )
+        observed = None
+        note = None
+        try:
+            trees = self._read_comment_tree(ref, command=command, ids=[identifier])
+            observed = next(
+                (
+                    item
+                    for root in trees
+                    for item in walk_comments(root)
+                    if item.comment_biz_id == identifier
+                ),
+                None,
+            )
+            verified = observed is not None and (
+                observed.content == body
+                if action == "edit"
+                else observed.root_comment_biz_id == identifier
+                and observed.resolved is expected_resolved
+                and observed.content == previous_body
+            )
+            if not verified:
+                note = "API acknowledged the update, but the observed comment does not confirm it"
+                if (
+                    action == "edit"
+                    and body is not None
+                    and observed is not None
+                    and body.rstrip("\r\n") == observed.content
+                    and body != observed.content
+                ):
+                    note = (
+                        "API acknowledged the update, but the read-back body "
+                        "lost trailing line endings"
+                    )
+        except YxLlmError as exc:
+            verified = False
+            note = f"API acknowledged the update, but read-back failed: {exc.message}"
+        return MrCommentUpdateOutput(
+            ref=ref,
+            comment_biz_id=identifier,
+            action=action,
+            verified=verified,
+            observed=observed,
+            note=note,
         )
 
     def comment(
@@ -556,7 +976,7 @@ class YunxiaoService:
         )
         return MrReviewOutput(ref=ref, review_opinion=opinion, result=result)
 
-    def _patchset_context(self, ref):
+    def _patchset_context(self, ref, *, legacy: bool = False):
         patchsets = normalize_patchsets(
             self.client.list_change_request_patchsets(
                 ListChangeRequestPatchSetsRequest(
@@ -564,11 +984,12 @@ class YunxiaoService:
                     repository_id=ref.repo.repository_id,
                     local_id=ref.local_id,
                 )
-            )
+            ),
+            legacy=legacy,
         )
-        head_patchset = select_head_patchset(patchsets)
-        base_patchset = select_base_patchset(patchsets, head_patchset)
-        return patchsets, base_patchset, head_patchset
+        head_patchset = select_head_patchset(patchsets, strict=not legacy)
+        base_patchset = select_base_patchset(patchsets, head_patchset, strict=not legacy)
+        return [item for item in patchsets if item.patchset_biz_id], base_patchset, head_patchset
 
     def _changed_files(self, ref, base_patchset, head_patchset):
         from_id = base_patchset.patchset_biz_id if base_patchset else None
@@ -597,12 +1018,14 @@ class YunxiaoService:
         *,
         flow_pipeline_id: str | None,
         flow_run_id: str | None,
+        enrich_flow: bool = True,
     ) -> list[CheckItem]:
         if not head_patchset or not head_patchset.commit_id:
             return []
         checks: list[CheckItem] = []
         per_page = 100
         page = 1
+        seen_pages: set[tuple[str, ...]] = set()
         while True:
             page_checks = normalize_check_items(
                 self.client.list_commit_statuses(
@@ -616,16 +1039,30 @@ class YunxiaoService:
                 ),
                 sha=head_patchset.commit_id,
             )
+            signature = tuple(
+                sorted(
+                    f"{item.status_id}:{item.model_dump_json(exclude_none=True)}"
+                    for item in page_checks
+                )
+            )
+            if len(page_checks) >= per_page and signature in seen_pages:
+                raise YxLlmError(
+                    "commit status pagination did not advance",
+                    category="api",
+                    command="yx-llm mr checks",
+                )
+            seen_pages.add(signature)
             checks.extend(page_checks)
             if len(page_checks) < per_page:
                 break
             page += 1
-        self._enrich_flow(
-            checks,
-            organization_id=ref.organization_id,
-            flow_pipeline_id=flow_pipeline_id,
-            flow_run_id=flow_run_id,
-        )
+        if enrich_flow:
+            self._enrich_flow(
+                checks,
+                organization_id=ref.organization_id,
+                flow_pipeline_id=flow_pipeline_id,
+                flow_run_id=flow_run_id,
+            )
         return checks
 
     def _enrich_flow(
@@ -664,12 +1101,12 @@ class YunxiaoService:
 
     def _actions(self, ref) -> list[str]:
         return [
-            f"Comment: `yx-llm mr comment {ref.local_id} --repo {ref.repo.display} "
+            f"Comment: `yx-llm mr comment {ref.local_id} --repo {quote(ref.repo.display)} "
             "--body '<comment_body>'`",
-            f"Start review: `yx-llm mr diff-start {ref.local_id} --repo {ref.repo.display}`",
-            f"Approve: `yx-llm mr review {ref.local_id} --repo {ref.repo.display} "
+            f"Start review: `yx-llm mr diff-start {ref.local_id} --repo {quote(ref.repo.display)}`",
+            f"Approve: `yx-llm mr review {ref.local_id} --repo {quote(ref.repo.display)} "
             "--opinion PASS --body '<review_summary>'`",
-            f"Request changes: `yx-llm mr review {ref.local_id} --repo {ref.repo.display} "
+            f"Request changes: `yx-llm mr review {ref.local_id} --repo {quote(ref.repo.display)} "
             "--opinion NOT_PASS --body '<review_summary>'`",
         ]
 
@@ -690,7 +1127,7 @@ def _sorted_comments(comments: list[MrComment]) -> list[MrComment]:
 
 
 def now_iso() -> str:
-    return datetime.now().astimezone().isoformat(timespec="seconds")
+    return datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
 def _flow_enrichment(checks: list[CheckItem], pipeline_id: str | None, run_id: str | None):
