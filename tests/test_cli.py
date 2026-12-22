@@ -54,7 +54,11 @@ def test_doctor_checks_login_without_default_context(monkeypatch) -> None:
     result = runner.invoke(cli.app, ["doctor"])
 
     assert result.exit_code == 0
-    assert calls == [["yunxiao", "auth", "status", "--json", "active"]]
+    assert calls == [
+        ["yunxiao", "auth", "status", "--json", "active"],
+        ["yunxiao", "mr", "comment-edit", "--help"],
+        ["yunxiao", "mr", "checks", "--help"],
+    ]
     assert "active login: ok" in result.output
     assert "endpoint" not in result.output
     assert "organization_id" not in result.output

@@ -83,6 +83,12 @@ class MrOverview(YxBaseModel):
     ahead: int | None = None
     behind: int | None = None
     reviewers: list[ReviewerSummary] = Field(default_factory=list)
+    # Additional live-view metadata is excluded from the version 1 snapshot.
+    mr_biz_id: str | None = Field(default=None, exclude=True)
+    all_requirements_pass: bool | None = Field(default=None, exclude=True)
+    server_mergeable: bool | None = Field(default=None, exclude=True)
+    has_conflicts: bool | None = Field(default=None, exclude=True)
+    labels: list[str] = Field(default_factory=list, exclude=True)
 
 
 class TimelineEvent(YxBaseModel):
@@ -92,6 +98,9 @@ class TimelineEvent(YxBaseModel):
     actor: UserSummary | None = None
     summary: str
     source_id: str
+    event_id: str | None = None
+    activity_times: list[str] = Field(default_factory=list, exclude=True)
+    activity_at: str | None = None
     body_preview: str | None = None
     hidden_reason: Literal["large_body", "large_diff", "filtered"] | None = None
     expand_command: str | None = None
@@ -106,6 +115,13 @@ class ChangedFile(YxBaseModel):
     binary_file: bool | None = None
     add_lines: int = 0
     del_lines: int = 0
+
+
+class CommentLocation(YxBaseModel):
+    can_located: bool | None = None
+    located_file_path: str | None = None
+    located_line_number: int | None = None
+    located_patch_set_biz_id: str | None = None
 
 
 class MrComment(YxBaseModel):
@@ -126,6 +142,45 @@ class MrComment(YxBaseModel):
     patchset_biz_id: str | None = None
     outdated: bool | None = None
     children: list[MrComment] = Field(default_factory=list)
+    is_deleted: bool | None = Field(default=None, exclude=True)
+    last_resolved_status_change_time: str | None = Field(default=None, exclude=True)
+    location: CommentLocation | None = Field(default=None, exclude=True)
+
+
+class ThreadPreview(YxBaseModel):
+    comment_biz_id: str
+    preview: str
+    author: UserSummary | None = None
+    comment_time: str | None = None
+    last_edit_time: str | None = None
+    state: Literal["OPENED", "DRAFT"] | None = None
+
+
+class ThreadCounts(YxBaseModel):
+    total_roots: int = 0
+    unresolved: int = 0
+    resolved: int = 0
+    unknown: int = 0
+    draft: int = 0
+    deleted: int = 0
+
+
+class ThreadIndexItem(YxBaseModel):
+    root_comment_biz_id: str
+    comment_type: Literal["GLOBAL_COMMENT", "INLINE_COMMENT"]
+    state: Literal["OPENED", "DRAFT"] | None = None
+    resolved: bool | None = None
+    outdated: bool | None = None
+    is_deleted: bool | None = None
+    file_path: str | None = None
+    line_number: int | None = None
+    patchset_biz_id: str | None = None
+    from_patchset_biz_id: str | None = None
+    to_patchset_biz_id: str | None = None
+    location: CommentLocation | None = None
+    reply_count: int
+    first: ThreadPreview
+    latest: ThreadPreview
 
 
 class PatchSet(YxBaseModel):
@@ -139,6 +194,18 @@ class PatchSet(YxBaseModel):
     @property
     def short_commit(self) -> str:
         return (self.commit_id or "")[:8]
+
+
+class MrThreadIndex(YxBaseModel):
+    version: Literal[1] = 1
+    ref: NormalizedMrRef
+    head: PatchSet | None = None
+    fetched_at: str
+    complete: Literal[True] = True
+    include_resolved: bool = False
+    counts: ThreadCounts
+    threads: list[ThreadIndexItem] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
 
 
 class FlowRunDetail(YxBaseModel):
@@ -161,6 +228,8 @@ class CheckItem(YxBaseModel):
     created_at: str | None = None
     updated_at: str | None = None
     flow: FlowRunDetail | None = None
+    status_id: str | None = Field(default=None, exclude=True)
+    native_status: dict[str, Any] | None = Field(default=None, exclude=True)
 
 
 class DiffCommentable(YxBaseModel):
@@ -209,15 +278,24 @@ class MrViewFrontmatter(YxBaseModel):
     fetched_at: str | None = None
     timeline_kind: Literal["comments_patchsets_synthetic"] = "comments_patchsets_synthetic"
     head_commit: str | None = None
+    head_patchset: str | None = None
 
 
 class MrViewTimeline(YxBaseModel):
     shown: list[TimelineEvent] = Field(default_factory=list)
     hidden_count: int = 0
     expand_commands: list[str] = Field(default_factory=list)
+    total: int | None = None
+    page: int | None = None
+    page_size: int | None = None
+    after: str | None = None
+    before: str | None = None
+    notes: list[str] = Field(default_factory=list)
 
 
 class MrViewFiles(YxBaseModel):
+    from_patchset_biz_id: str | None = None
+    to_patchset_biz_id: str | None = None
     total: int | None = None
     total_add_lines: int | None = None
     total_del_lines: int | None = None
@@ -225,18 +303,47 @@ class MrViewFiles(YxBaseModel):
     expand_commands: list[str] = Field(default_factory=list)
 
 
+class NativeChecks(YxBaseModel):
+    patchset_biz_id: str = Field(alias="patchSetBizId")
+    latest: bool | None = None
+    status: str | None = None
+    item_count: int | None = Field(default=None, alias="itemCount")
+    display_type: str | None = Field(default=None, alias="displayType")
+    check_list: list[dict[str, Any]] | None = Field(default=None, alias="checkList")
+    check_runs: dict[str, Any] | None = Field(default=None, alias="checkRuns")
+    check_stat_info: dict[str, Any] | None = Field(default=None, alias="checkStatInfo")
+    commit_statuses: list[dict[str, Any]] | None = Field(default=None, alias="commitStatuses")
+
+
+class MergeConditions(YxBaseModel):
+    status: Literal["ready", "blocked", "unknown", "closed"]
+    reasons: list[str]
+    evidence: str
+
+
 class MrViewChecks(YxBaseModel):
     head_commit: str | None = None
+    head_patchset: str | None = None
     items: list[CheckItem] = Field(default_factory=list)
     flow_enrichment: Literal["none", "target_url", "explicit_ids"] = "none"
+    native: NativeChecks | None = None
+    native_state: Literal[
+        "not_requested", "available", "unsupported_host", "unknown_head", "unavailable"
+    ] = "not_requested"
+    unmatched_native_statuses: list[dict[str, Any]] = Field(default_factory=list)
+    native_error: CommandError | None = None
+    conditions: MergeConditions | None = None
 
 
 class MrViewOutput(YxBaseModel):
     frontmatter: MrViewFrontmatter
-    overview: MrOverview
-    timeline: MrViewTimeline
-    files: MrViewFiles
-    checks: MrViewChecks
+    overview: MrOverview | None = None
+    timeline: MrViewTimeline = Field(default_factory=MrViewTimeline)
+    files: MrViewFiles = Field(default_factory=MrViewFiles)
+    checks: MrViewChecks = Field(default_factory=MrViewChecks)
+    threads: MrThreadIndex | None = None
+    sections: set[str] = Field(default_factory=lambda: {"overview"})
+    next_commands: list[str] = Field(default_factory=list)
     actions: list[str] = Field(default_factory=list)
 
 
@@ -255,6 +362,7 @@ class MrCommentsOutput(YxBaseModel):
     comments: list[MrComment] = Field(default_factory=list)
     actions: list[str] = Field(default_factory=list)
     comment_filter: str | None = None
+    comment_ids: list[str] = Field(default_factory=list)
     fetched_at: str | None = None
 
 
@@ -276,16 +384,17 @@ class MrDiffStartOutput(YxBaseModel):
     ref: NormalizedMrRef
     from_patchset_biz_id: str
     to_patchset_biz_id: str
+    from_commit: str | None = None
+    to_commit: str | None = None
+    current_head_patchset_biz_id: str | None = None
     head_commit: str | None = None
     files: list[DiffFile] = Field(default_factory=list)
     commands: DiffStartCommands
     path: str | None = None
 
 
-class MrChecksOutput(YxBaseModel):
+class MrChecksOutput(MrViewChecks):
     ref: NormalizedMrRef
-    head_commit: str | None = None
-    items: list[CheckItem] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
     fetched_at: str | None = None
 
@@ -307,6 +416,16 @@ class MrReviewOutput(YxBaseModel):
     action: Literal["submit_review"] = "submit_review"
     review_opinion: Literal["PASS", "NOT_PASS"]
     result: bool
+
+
+class MrCommentUpdateOutput(YxBaseModel):
+    ref: NormalizedMrRef
+    comment_biz_id: str
+    action: Literal["edit", "resolve", "unresolve"]
+    result: Literal[True] = True
+    verified: bool
+    observed: MrComment | None = None
+    note: str | None = None
 
 
 class GetChangeRequestRequest(YxBaseModel):

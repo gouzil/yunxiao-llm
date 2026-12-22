@@ -22,6 +22,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v6.0.3
+        with:
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v6.2.0
@@ -44,3 +46,13 @@ jobs:
 
       - name: Run tests
         run: uv run pytest -q
+
+      - name: Evaluate MR reading workflow
+        if: github.event_name != 'pull_request'
+        run: uv run python -m evals --strict
+
+      - name: Compare MR reading workflow to PR base
+        if: github.event_name == 'pull_request'
+        env:
+          EVAL_BASE_REF: ${{ github.event.pull_request.base.sha }}
+        run: uv run python -m evals --strict --baseline "$EVAL_BASE_REF"
