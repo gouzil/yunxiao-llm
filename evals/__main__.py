@@ -453,12 +453,11 @@ def run_case(case: Case, *, legacy: bool, tokenizer=None) -> dict[str, Any]:
 
 
 def _legacy_cli() -> bool:
-    from typer.testing import CliRunner
+    from inspect import signature
 
-    from yx_llm.cli import app
+    from yx_llm.cli import view
 
-    result = CliRunner().invoke(app, ["mr", "view", "--help"], color=False)
-    return "--include-resolved" not in result.stdout
+    return "include_resolved" not in signature(view).parameters
 
 
 def get_tokenizer(enabled: bool):
@@ -507,7 +506,7 @@ def main():
     selected = [case for case in cases() if not args.case or case.name == args.case]
     if not selected:
         parser.error("unknown evaluation case")
-    legacy = _legacy_cli()
+    legacy = args.worker and _legacy_cli()
     results = [run_case(case, legacy=legacy, tokenizer=tokenizer) for case in selected]
     output: dict[str, Any] = {"tokenizer": "o200k_base" if tokenizer else None, "cases": results}
     if args.baseline:

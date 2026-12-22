@@ -414,6 +414,10 @@ def test_invalid_timeline_window_does_not_query(options) -> None:
 def test_strict_evaluation_fails_on_budget_or_evidence_regression(monkeypatch) -> None:
     from evals import __main__ as evaluation
 
+    monkeypatch.setenv("COLUMNS", "40")
+    monkeypatch.setenv("TERM", "xterm-256color")
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    assert evaluation._legacy_cli() is False
     scenarios = {scenario.name: scenario for scenario in evaluation.cases()}
     monkeypatch.setattr("sys.argv", ["evals", "--strict"])
     over_budget = replace(scenarios["metadata"], api_budget=1)
